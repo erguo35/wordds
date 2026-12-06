@@ -5,6 +5,7 @@
 #include <string.h>
 #include "model.h"
 #include "voice.h"
+#include "credit.h"
 enum Screen { CHOOSE, HOME, STUDY, BOOK, BOOK_CARD, STORAGE, DICT_SEARCH, DICT_DETAIL };
 static enum Screen screen = CHOOSE, help_return = CHOOSE;
 static enum Screen dictionary_return = CHOOSE;
@@ -23,6 +24,11 @@ static void rect(u16 *s, int x, int y, int w, int h, u16 color) {
     for (int py = y; py < y+h && py < 192; ++py)
         for (int px = x; px < x+w && px < 256; ++px)
             if (py >= 0 && px >= 0) s[py*256+px] = color;
+}
+static void draw_maker_credit(void) {
+    for (int y=0;y<MAKER_HEIGHT;++y) for (int x=0;x<MAKER_WIDTH;++x)
+        if (maker_credit_bits[y*MAKER_STRIDE+x/8]&(0x80>>(x&7)))
+            rect(top,256-8-MAKER_WIDTH+x,192-4-MAKER_HEIGHT+y,1,1,MUTED);
 }
 static int glyph(u16 *s, int x, int y, uint32_t code, u16 color, int scale) {
     const Glyph *g = lookup_glyph(code); if (!g) return 8*scale;
@@ -208,7 +214,7 @@ static void status_line(void) {
 static void draw(void) {
     char buf[128];
     rect(top,0,0,256,192,BG); rect(bottom,0,0,256,192,BG);
-    text(top,14,8,"WORDDS 2.3",FG,1);
+    text(top,14,8,"WORDDS 2.3.1",FG,1);
     if (screen==DICT_SEARCH||screen==DICT_DETAIL) { draw_dictionary();return; }
     if (screen==STORAGE) {
         center(top,48,"模拟器保存设置",FG);
@@ -229,6 +235,7 @@ static void draw(void) {
         center(top,116,"错词自动收录，可随时重练",MUTED);
         snprintf(buf,sizeof(buf),"四级 %u词   六级 %u词",builtin_decks[0].count,builtin_decks[1].count);
         center(top,148,buf,MUTED);
+        draw_maker_credit();
         menu_button(20,"A  四级词汇",BLUE);menu_button(56,"X  六级词汇",GREEN);
         menu_button(92,"Y  离线英汉词典",BLUE);menu_button(128,"SELECT  存储说明",RED);
         status_line(); return;
@@ -244,7 +251,8 @@ static void draw(void) {
         snprintf(buf,sizeof(buf),"到期 %d   未学 %d",due,unseen); center(top,76,buf,FG);
         snprintf(buf,sizeof(buf),"错词本 %d词",count_marked()); center(top,106,buf,FG);
         snprintf(buf,sizeof(buf),"本次已练 %d词",reviewed); center(top,134,buf,MUTED);
-        center(top,170,"L / R 切换词库",MUTED);
+        center(top,156,"L / R 切换词库",MUTED);
+        draw_maker_credit();
         menu_button(20,"A  开始 / 继续学习",BLUE);menu_button(56,"X  我的错词本",RED);
         menu_button(92,"Y  离线英汉词典",BLUE);menu_button(128,"SELECT  存储说明",GREEN);
     } else if (screen==BOOK) {

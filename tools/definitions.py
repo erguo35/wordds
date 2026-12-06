@@ -10,7 +10,7 @@ POS = re.compile(r'(?<![A-Za-z])((?:'+PARTS+r')\.(?:\s*[&/]\s*(?:'+PARTS+r')\.)*
 PAIRS = {'(':')','（':'）','[':']','【':'】','{':'}','〈':'〉','《':'》'}
 def pos_name(value: str) -> str:
     names=re.findall(r'[A-Za-z]+',value.lower())
-    names=[{'a':'adj','ad':'adv','vt':'v','vi':'v'}.get(n,n) for n in names]
+    names=[{'a':'adj','ad':'adv'}.get(n,n) for n in names]
     return '/'.join(dict.fromkeys(names))
 def split_top(value: str, separators: str) -> list[str]:
     stack=[];pieces=[];start=0
@@ -51,11 +51,18 @@ def base_and_qualifiers(value: str) -> tuple[str,str]:
     return normalized(''.join(base)) or normalized(value),normalized(''.join(qualifiers))
 def _deduplicate(value: str) -> str:
     groups=[];seen={}
-    for kind,clause in blocks(value):
+    parsed=blocks(value)
+    # Prefer a supplied, specific transitivity label to an identical generic v.
+    # Never infer vt/vi for source entries that only say v.
+    specific={normalized(raw) for kind,clause in parsed
+              if set(kind.split('/'))&{'vt','vi'}
+              for raw in split_top(clause,',，、') if normalized(raw)}
+    for kind,clause in parsed:
         atoms=[]
         for raw in split_top(clause,',，、'):
             raw=re.sub(r'[ \t\r]+',' ',raw).strip(' ,，、;；。')
             if not raw:continue
+            if kind=='v' and normalized(raw) in specific:continue
             base,qualifier=base_and_qualifiers(raw)
             key=(kind,base);previous=seen.setdefault(key,[]);duplicate=False
             for old in previous:
@@ -69,8 +76,18 @@ def _deduplicate(value: str) -> str:
             atom={'text':raw,'key':normalized(raw),'qualifier':qualifier}
             previous.append(atom);atoms.append(atom)
         if atoms:groups.append((kind,atoms))
-    result=[];last_kind=None
+    combined=[]
     for kind,atoms in groups:
+        if set(kind.split('/'))<={'vt','vi'}:
+            signature=frozenset(atom['key'] for atom in atoms)
+            for i,(old_kind,old_atoms) in enumerate(combined):
+                if set(old_kind.split('/'))<={'vt','vi'} and frozenset(atom['key'] for atom in old_atoms)==signature:
+                    combined[i]=('/'.join(dict.fromkeys(old_kind.split('/')+kind.split('/'))),old_atoms)
+                    break
+            else:combined.append((kind,atoms))
+        else:combined.append((kind,atoms))
+    result=[];last_kind=None
+    for kind,atoms in combined:
         prefix=('./'.join(kind.split('/'))+'. ') if kind and kind!=last_kind else ''
         result.append(prefix+'，'.join(atom['text'] for atom in atoms))
         last_kind=kind

@@ -18,7 +18,7 @@ ASFLAGS := -g $(ARCH)
 LDFLAGS = -specs=ds_arm9.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 LIBS := -lfilesystem -lfat -lnds9
 LIBDIRS := $(LIBNDS) $(PORTLIBS)
-GAME_TITLE := WordDS 2.3 CET-4 CET-6
+GAME_TITLE := WordDS 2.3.1 CET-4 CET-6
 GAME_SUBTITLE1 := Vocabulary Practice
 GAME_SUBTITLE2 := R4 / Nintendo DS
 export GAME_TITLE GAME_SUBTITLE1 GAME_SUBTITLE2

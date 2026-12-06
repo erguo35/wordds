@@ -1,21 +1,22 @@
 {
   "source_nds_sha256": "334dfa6e5ddfc2270c7cc609a545371c54e06133d814690f7e44e5d8e0722df4",
-  "format": 22,
+  "format": 23,
   "decks": {
     "4": {
       "count": 4544,
-      "changed_definitions": 3730,
-      "before_definition_bytes": 324514,
-      "after_definition_bytes": 170023,
-      "tsv_sha256": "64a5792d629a4863f0e81d59b0e1ef6372c0af2f5bd07a8d2440f6098a9cbc29"
+      "changed_definitions": 3116,
+      "before_definition_bytes": 170023,
+      "after_definition_bytes": 172853,
+      "tsv_sha256": "6bf48fcd7ab04a84a9719f23090b01671e191a89b4248702bf03ddb3f0d0812f"
     },
     "6": {
       "count": 6663,
-      "changed_definitions": 5315,
-      "before_definition_bytes": 568908,
-      "after_definition_bytes": 276720,
-      "tsv_sha256": "11d755e06d6f9ceb1dac43892d7a9a7f87dcb4ead5ddf602b14eb7891fd23ec5"
+      "changed_definitions": 4474,
+      "before_definition_bytes": 276720,
+      "after_definition_bytes": 279863,
+      "tsv_sha256": "59e251b7e137e625e76a8ab3c3d32f7b5e0ffeb22c4c56c796b1dbdfc40193c7"
     }
   },
-  "hash_newlines": "LF"
+  "hash_newlines": "LF",
+  "transitivity": "Restored original vt/vi labels from v2.1 full word lists; generic v is not inferred."
 }

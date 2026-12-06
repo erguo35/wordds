@@ -5,7 +5,15 @@ from definitions import normalize_definition,escape_tsv,unescape_tsv,blocks,spli
 from prepare import ROOT,read_tsv,write_builtin
 class DefinitionTests(unittest.TestCase):
     def test_reported_congratulate_duplicate_pos(self):
-        self.assertEqual(normalize_definition('v. 祝贺，向…道喜；vt. 祝贺，向…道喜'),'v. 祝贺，向…道喜')
+        self.assertEqual(normalize_definition('v. 祝贺，向…道喜；vt. 祝贺，向…道喜'),'vt. 祝贺，向…道喜')
+    def test_distinct_transitivity(self):
+        self.assertEqual(normalize_definition('vi. 上升；vt. 提高'),'vi. 上升\nvt. 提高')
+    def test_same_gloss_combines_transitivity_labels(self):
+        self.assertEqual(normalize_definition('vt. 操作；vi. 操作'),'vt./vi. 操作')
+    def test_generic_verb_unique_gloss_is_preserved(self):
+        self.assertEqual(normalize_definition('v. 移动，推进；vt. 移动'),'v. 推进\nvt. 移动')
+    def test_unknown_transitivity_is_not_guessed(self):
+        self.assertEqual(normalize_definition('v. 工作'),'v. 工作')
     def test_reported_congratulation_synonyms(self):
         self.assertEqual(normalize_definition('n. 祝贺；祝贺词；贺词；恭喜','congratulation'),'n. 祝贺，恭喜，贺词')
     def test_unclassified_same_pos_stays_together(self):

@@ -98,7 +98,7 @@ def main() -> None:
     paths={n:ROOT/f'wordds/cet{n}.tsv' for n in (4,6)}
     paths={n:path if path.exists() else ROOT/'wordds/words.tsv' for n,path in paths.items()}
     decks={n:read_tsv(path) for n,path in paths.items()}
-    complete=all('# WORDDS_FULL_V22' in path.read_text(encoding='utf-8').splitlines()[0] for path in paths.values())
+    complete=all('# WORDDS_FULL_V23' in path.read_text(encoding='utf-8').splitlines()[0] for path in paths.values())
     if args.require_full and (not complete or len(decks[4])<3500 or len(decks[6])<4500):
         raise ValueError('完整词库尚未导入；拒绝发布示例版')
     write_builtin(decks,ROOT/'source/demo_data.c',complete)
