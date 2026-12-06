@@ -5,7 +5,7 @@
 #define MAX_WORDS 12000
 #define MAX_DECK_BYTES (1024 * 1024)
 typedef struct { const char *word, *meaning; uint32_t id; } Word;
-typedef struct { uint32_t due; uint16_t correct, wrong; uint8_t level, marked; } Progress;
+typedef struct { uint32_t retry_after; uint16_t correct, wrong; uint8_t studied, marked, pending; } Progress;
 typedef struct { uint16_t code; uint8_t width; uint8_t bits[32]; } Glyph;
 typedef struct { const char *data; unsigned bytes, count; int level; bool complete; } BuiltinDeck;
 typedef struct { const char *word, *meaning, *phonetic; uint32_t audio_offset, audio_size; } DictEntry;
@@ -27,11 +27,16 @@ bool deck_is_complete(void);
 void load_progress(void);
 bool save_progress(void);
 bool probe_storage(void);
-void grade_word(int index, bool remembered, uint32_t now);
+void grade_word(int index, bool remembered);
 void mark_word(int index, bool marked);
 int count_marked(void);
 int notebook_next(int current, int direction);
-int select_next(int current, int mode, uint32_t now);
+int select_next(int current, int mode);
+int count_studied(void);
+int count_pending(void);
+bool mixed_review_enabled(void);
+void set_mixed_review(bool enabled);
+bool reset_current_deck(void);
 uint32_t next_utf8(const char **text);
 const Glyph *lookup_glyph(uint32_t code);
 const DictEntry *dictionary_get(int index);

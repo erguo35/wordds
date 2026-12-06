@@ -1,12 +1,11 @@
 #include <nds.h>
 #include <fat.h>
 #include <stdio.h>
-#include <time.h>
 #include <string.h>
 #include "model.h"
 #include "voice.h"
 #include "credit.h"
-enum Screen { CHOOSE, HOME, STUDY, BOOK, BOOK_CARD, STORAGE, DICT_SEARCH, DICT_DETAIL };
+enum Screen { CHOOSE, HOME, STUDY, BOOK, BOOK_CARD, STORAGE, DICT_SEARCH, DICT_DETAIL, SETTINGS, RESET_CONFIRM };
 static enum Screen screen = CHOOSE, help_return = CHOOSE;
 static enum Screen dictionary_return = CHOOSE;
 static u16 *top, *bottom;
@@ -19,7 +18,6 @@ static int voice_message_frames;
 static const u16 BG = RGB15(2,4,7) | BIT(15), FG = RGB15(28,30,31) | BIT(15);
 static const u16 MUTED = RGB15(17,21,25) | BIT(15), BLUE = RGB15(5,14,21) | BIT(15);
 static const u16 GREEN = RGB15(4,15,12) | BIT(15), RED = RGB15(19,7,8) | BIT(15);
-static uint32_t now_time(void) { return (uint32_t)time(NULL); }
 static void rect(u16 *s, int x, int y, int w, int h, u16 color) {
     for (int py = y; py < y+h && py < 192; ++py)
         for (int px = x; px < x+w && px < 256; ++px)
@@ -214,8 +212,29 @@ static void status_line(void) {
 static void draw(void) {
     char buf[128];
     rect(top,0,0,256,192,BG); rect(bottom,0,0,256,192,BG);
-    text(top,14,8,"WORDDS 2.4",FG,1);
+    text(top,14,8,"WORDDS 2.5",FG,1);
     if (screen==DICT_SEARCH||screen==DICT_DETAIL) { draw_dictionary();return; }
+    if (screen==SETTINGS) {
+        center(top,38,"学习设置",FG);
+        center(top,66,deck_label,MUTED);
+        center(top,96,mixed_review_enabled()?"穿插复习：开启":"穿插复习：关闭",FG);
+        center(top,122,"开启后穿插之前答错的词",MUTED);
+        center(top,146,"答对后不再穿插该词",MUTED);
+        snprintf(buf,sizeof(buf),"A  穿插复习：%s",mixed_review_enabled()?"开启":"关闭");
+        menu_button(20,buf,BLUE);menu_button(56,"X  重新开始本词库",RED);
+        menu_button(92,"Y  存储说明",BLUE);menu_button(128,"B  返回主页",GREEN);
+        status_line();return;
+    }
+    if (screen==RESET_CONFIRM) {
+        center(top,48,"确定重新开始？",FG);
+        center(top,80,deck_label,MUTED);
+        center(top,112,"清除本轮学习记录",MUTED);
+        center(top,140,"保留错词本与另一词库",MUTED);
+        center(bottom,36,"重新开始后从第一个词学习",FG);
+        center(bottom,70,"穿插复习开关保持当前设置",MUTED);
+        half_buttons("B  取消","A  确定");
+        status_line();return;
+    }
     if (screen==STORAGE) {
         center(top,48,"模拟器保存设置",FG);
         center(top,80,"启用可写的虚拟SD卡",MUTED);
@@ -243,18 +262,14 @@ static void draw(void) {
     snprintf(buf,sizeof(buf),"%s  %d词%s",deck_label,word_count,deck_is_complete()?"":"（示例）");
     text(top,14,32,buf,MUTED,1);
     if (screen==HOME) {
-        int due=0,unseen=0; uint32_t now=now_time();
-        for (int i=0;i<word_count;++i) {
-            if (!progress[i].correct&&!progress[i].wrong) ++unseen;
-            else if (progress[i].due<=now) ++due;
-        }
-        snprintf(buf,sizeof(buf),"到期 %d   未学 %d",due,unseen); center(top,76,buf,FG);
+        int learned=count_studied();
+        snprintf(buf,sizeof(buf),"已学 %d   未学 %d",learned,word_count-learned); center(top,76,buf,FG);
         snprintf(buf,sizeof(buf),"错词本 %d词",count_marked()); center(top,106,buf,FG);
         snprintf(buf,sizeof(buf),"本次已练 %d词",reviewed); center(top,134,buf,MUTED);
         center(top,156,"L / R 切换词库",MUTED);
         draw_maker_credit();
         menu_button(20,"A  开始 / 继续学习",BLUE);menu_button(56,"X  我的错词本",RED);
-        menu_button(92,"Y  离线英汉词典",BLUE);menu_button(128,"SELECT  存储说明",GREEN);
+        menu_button(92,"Y  离线英汉词典",BLUE);menu_button(128,"SELECT  学习设置",GREEN);
     } else if (screen==BOOK) {
         center(top,70,"我的错词本",FG);
         snprintf(buf,sizeof(buf),"共 %d词",book_count); center(top,102,buf,FG);
@@ -272,8 +287,8 @@ static void draw(void) {
             half_buttons("A 查看","X 重练");
         }
     } else if (current<0) {
-        center(top,86,book_review?"本轮错词重练完成":"本轮学习完成",FG);
-        center(top,120,"错词会保留在错词本中",MUTED); button(72,"B  返回主页",BLUE);
+        center(top,86,book_review?"本轮错词重练完成":"本轮词库已学完",FG);
+        center(top,120,book_review?"错词会保留在错词本中":"在学习设置中可重新开始",MUTED); button(72,"B  返回主页",BLUE);
     } else {
         snprintf(buf,sizeof(buf),"%s  本次 %d",screen==BOOK_CARD?"错词浏览":book_review?"错词重练":"学习",reviewed);
         text(top,14,57,buf,MUTED,1);
@@ -295,11 +310,11 @@ static void draw(void) {
 }
 static void next_card(void) {
     if (book_review&&review_remaining<=0) current=-1;
-    else current=select_next(current,book_review?1:0,now_time());
+    else current=select_next(current,book_review?1:0);
     revealed=false; page=0;
 }
 static void grade(bool remembered) {
-    grade_word(current,remembered,now_time()); ++reviewed;
+    grade_word(current,remembered); ++reviewed;
     if (book_review) --review_remaining;
     save_progress(); next_card();
 }
@@ -308,6 +323,16 @@ static int touch_action(int x,int y) {
     if (screen==DICT_SEARCH) return dictionary_touch(x,y);
     if (x<12||x>=244) return 0;
     if (word_screen()&&y>=120&&y<140) return KEY_SELECT;
+    if (screen==SETTINGS) {
+        if (y>=20&&y<48) return KEY_A;
+        if (y>=56&&y<84) return KEY_X;
+        if (y>=92&&y<120) return KEY_Y;
+        if (y>=128&&y<156) return KEY_B;
+        return 0;
+    } else if (screen==RESET_CONFIRM&&y>=144&&y<168) {
+        if (x<124) return KEY_B;
+        if (x>=132) return KEY_A;
+    }
     if (screen==CHOOSE||screen==HOME) {
         if (y>=20&&y<48) return KEY_A;
         if (y>=56&&y<84) return KEY_X;
@@ -324,7 +349,7 @@ static int touch_action(int x,int y) {
         if (book_count&&y>=144&&y<168) return x<124?KEY_A:x>=132?KEY_X:0;
     } else if ((screen==STUDY||screen==BOOK_CARD)&&current<0&&y>=72&&y<106) return KEY_B;
     else if (screen==STUDY&&!revealed&&y>=72&&y<106) return KEY_A;
-    else if ((screen==BOOK_CARD||revealed)&&y>=144&&y<168) {
+    else if ((screen==BOOK_CARD||(screen==STUDY&&revealed))&&y>=144&&y<168) {
         if (x<124) return screen==BOOK_CARD?KEY_L:KEY_Y;
         if (x>=132) return screen==BOOK_CARD?KEY_R:KEY_A;
     }
@@ -345,6 +370,18 @@ int main(void) {
         else if ((k&KEY_SELECT)&&word_screen()) {
             const DictEntry *entry=screen==DICT_DETAIL?dictionary_get(dictionary_first+dictionary_cursor):NULL;
             voice_play(entry?entry->word:words[current].word);voice_message_frames=240;
+        }
+        else if (screen==SETTINGS) {
+            if (k&KEY_B) screen=HOME;
+            else if (k&KEY_A) { set_mixed_review(!mixed_review_enabled());save_progress(); }
+            else if (k&KEY_X) screen=RESET_CONFIRM;
+            else if (k&KEY_Y) open_help();
+        } else if (screen==RESET_CONFIRM) {
+            if (k&KEY_B) screen=SETTINGS;
+            else if (k&KEY_A) {
+                reset_current_deck();current=-1;reviewed=0;book_review=false;review_remaining=0;
+                revealed=false;page=0;rebuild_book();screen=HOME;
+            }
         }
         else if (screen==DICT_SEARCH) {
             if (k&KEY_B) screen=dictionary_return;
@@ -387,7 +424,7 @@ int main(void) {
             }
         } else if (screen==HOME) {
             if (k&(KEY_L|KEY_R|KEY_B)) { save_progress(); screen=CHOOSE; }
-            else if (k&KEY_SELECT) open_help();
+            else if (k&KEY_SELECT) screen=SETTINGS;
             else if (k&KEY_Y) dictionary_open();
             else if (k&KEY_X) { rebuild_book(); screen=BOOK; }
             else if (k&KEY_A) { book_review=false; current=-1; next_card(); screen=STUDY; }

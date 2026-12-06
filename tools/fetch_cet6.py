@@ -63,7 +63,7 @@ def use_cached_decks():
         if any(normalize_definition(m,w)!=m for w,m in decks[level]): raise ValueError('缓存释义尚未去重')
     if not (ROOT/'licenses/CET6-BSD-3-Clause.txt').exists(): raise ValueError('缺少词库许可证')
     write_builtin(decks,ROOT/'source/demo_data.c',True)
-    (ROOT/'wordds/words.tsv').write_text('# WordDS 2.4: vocabulary and dictionary are embedded in wordds.nds.\n',encoding='utf-8')
+    (ROOT/'wordds/words.tsv').write_text('# WordDS 2.5: vocabulary and dictionary are embedded in wordds.nds.\n',encoding='utf-8')
     print('Using verified, bundled full word lists. Network download is not required.')
     print(json.dumps(manifest,ensure_ascii=False,indent=2))
     return True
