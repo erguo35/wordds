@@ -306,7 +306,8 @@ static int touch_action(int x,int y) {
         if (y>=92&&y<120) return KEY_Y;
         if (y>=128&&y<156) return KEY_SELECT;
     } else if (screen==DICT_DETAIL&&y>=144&&y<168) {
-        if (x<124) return KEY_L;if (x>=132) return KEY_R;
+        if (x<124) return KEY_L;
+        if (x>=132) return KEY_R;
     } else if (screen==STORAGE&&y>=104&&y<138) return KEY_A;
     else if (screen==BOOK) {
         if (!book_count&&y>=122&&y<156) return KEY_B;

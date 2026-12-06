@@ -6,7 +6,7 @@
 static unsigned char sample[131072] __attribute__((aligned(32)));
 static int channel=-1;
 static const char *last_status="SELECT 播放英式发音";
-static uint32_t u32(const unsigned char *p) {
+static uint32_t voice_read_le32(const unsigned char *p) {
     return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
 }
 void voice_init(void) { soundEnable(); }
@@ -21,8 +21,8 @@ bool voice_play(const char *word) {
     FILE *f=fopen("/wordds/voice-uk.pak","rb");
     if (!f) { last_status="请复制配套的英式语音包";return false; }
     unsigned char head[32];
-    bool valid=fread(head,1,32,f)==32&&!memcmp(head,"WDSVUK1",8)&&u32(head+8)==11025&&
-        u32(head+12)==voice_pack_count&&!memcmp(head+16,voice_pack_signature,16);
+    bool valid=fread(head,1,32,f)==32&&!memcmp(head,"WDSVUK1",8)&&voice_read_le32(head+8)==11025&&
+        voice_read_le32(head+12)==voice_pack_count&&!memcmp(head+16,voice_pack_signature,16);
     if (!valid) { fclose(f);last_status="语音包版本不匹配";return false; }
     if (channel>=0) { soundKill(channel);channel=-1;swiWaitForVBlank(); }
     bool ok=fseek(f,(long)entry->audio_offset,SEEK_SET)==0&&fread(sample,1,entry->audio_size,f)==entry->audio_size;
