@@ -1,5 +1,6 @@
 #define WORDDS_DATA_DIR "test_data"
 #include "../source/model.c"
+#include "../source/daily.c"
 #include <assert.h>
 #include <strings.h>
 const Glyph font_glyphs[]={{63,8,{0}}};
@@ -23,7 +24,7 @@ static void check_dictionary_prefix(const char *query) {
     if (expected) assert(first==expected_first);
 }
 static void erase_saves(void) {
-    const char *files[]={"cet4-0.dat","cet4-1.dat","cet6-0.dat","cet6-1.dat","cet4-v4-0.dat","cet4-v4-1.dat","cet6-v4-0.dat","cet6-v4-1.dat","progress0.dat","progress1.dat"};
+    const char *files[]={"cet4-0.dat","cet4-1.dat","cet6-0.dat","cet6-1.dat","cet4-v4-0.dat","cet4-v4-1.dat","cet6-v4-0.dat","cet6-v4-1.dat","cet4-daily-0.dat","cet4-daily-1.dat","cet6-daily-0.dat","cet6-daily-1.dat","progress0.dat","progress1.dat"};
     for (unsigned i=0;i<sizeof(files)/sizeof(files[0]);++i) { char p[128];snprintf(p,sizeof(p),WORDDS_DATA_DIR "/%s",files[i]);remove(p); }
 }
 static void test_sequential_reset_and_mixing(void) {
@@ -84,6 +85,40 @@ static void test_sequential_reset_and_mixing(void) {
     for (int i=0;i<word_count;++i) grade_word(i,i!=0);
     assert(progress[0].pending&&select_next(-1,0)==-1);
     assert(reset_current_deck());assert(select_next(-1,0)==0);
+}
+static void forget_daily_cache(int d) {
+    memset(daily_bits[d],0,DAILY_BYTES);daily_dates[d]=0;daily_loaded[d]=false;daily_dirty[d]=false;
+    daily_sequences[d]=0;daily_slots[d]=-1;
+}
+static void test_calendar_and_daily_counts(void) {
+    assert(current_level==6);set_calendar_day(20261207u);
+    assert(calendar_day_key()==20261207u&&count_practiced_today()==0);
+    grade_word(0,true);assert(count_practiced_today()==1);
+    grade_word(0,false);assert(count_practiced_today()==1); /* One unique word, even after another answer. */
+    int first,hits;dictionary_bounds("conven",&first,&hits);assert(count_practiced_today()==1);
+    int next=select_next(-1,0);bool pending=progress[0].pending;
+    set_calendar_day(20261208u);assert(count_practiced_today()==0);
+    assert(select_next(-1,0)==next&&progress[0].pending==pending); /* Calendar never schedules learning. */
+    grade_word(0,true);grade_word(1,false);assert(count_practiced_today()==2);
+    assert(save_progress());forget_daily_cache(1);load_daily_progress();assert(count_practiced_today()==2);
+    assert(reset_current_deck());assert(count_studied()==0&&count_practiced_today()==2);
+    grade_word(0,true);assert(count_practiced_today()==2); /* Restarting the pass does not inflate today's count. */
+    assert(activate_deck(4));assert(count_practiced_today()==0);grade_word(0,true);assert(count_practiced_today()==1);assert(save_progress());
+    assert(activate_deck(6));assert(count_practiced_today()==2);
+    set_calendar_day(20261209u);assert(count_practiced_today()==0);assert(save_progress());
+    grade_word(0,true);assert(count_practiced_today()==1);assert(save_progress());
+    grade_word(1,true);assert(count_practiced_today()==2);assert(save_progress());
+    char path[192];daily_path(path,sizeof(path),daily_slots[1]);FILE *f=fopen(path,"wb");assert(f);fputs("interrupted",f);fclose(f);
+    forget_daily_cache(1);load_daily_progress();assert(count_practiced_today()==1); /* Recover prior valid daily backup. */
+    set_calendar_day(20260230u);assert(!calendar_day_key()&&count_practiced_today()==0);
+    record_daily_word(2);set_calendar_day(20261209u);assert(count_practiced_today()==1);
+    set_calendar_day(20240229u);assert(calendar_day_key()==20240229u);
+    set_calendar_day(21000229u);assert(!calendar_day_key());
+    /* Answers recorded without storage merge with disk after storage returns. */
+    set_calendar_day(20261209u);assert(count_practiced_today()==1);
+    storage_ok=false;grade_word(2,true);assert(count_practiced_today()==2);
+    daily_loaded[1]=false;storage_ok=true;load_daily_progress();assert(count_practiced_today()==2);
+    assert(save_progress());forget_daily_cache(1);load_daily_progress();assert(count_practiced_today()==2);
 }
 int main(void) {
     storage_ok=false;assert(activate_deck(6));assert(word_count>=100);
@@ -148,5 +183,6 @@ int main(void) {
     assert(save_progress());assert(!progress_dirty);
     f=fopen(WORDDS_DATA_DIR "/progress0.dat","rb");assert(f);fclose(f); /* Original preserved. */
     test_sequential_reset_and_mixing();
+    test_calendar_and_daily_counts();
     erase_saves();puts("CET4/CET6, notebook, migration and save recovery tests passed");return 0;
 }

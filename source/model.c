@@ -37,6 +37,7 @@ static int find_word(uint32_t id) {
     }
     return -1;
 }
+int index_for_word_id(uint32_t id) { return find_word(id); }
 bool deck_is_complete(void) { return current_level && builtin_decks[deck_number()].complete; }
 bool activate_deck(int level) {
     if (level != 4 && level != 6) return false;
@@ -45,7 +46,7 @@ bool activate_deck(int level) {
     if (!deck->count || deck->count > MAX_WORDS || deck->bytes > MAX_DECK_BYTES) return false;
     if (current_level) {
         if (progress_dirty) save_progress();
-        dirty[deck_number()] = progress_dirty; cached_save_ok[deck_number()] = save_ok;
+        cached_save_ok[deck_number()] = save_ok;
     }
     current_level = level; progress = caches[d]; word_count = 0;
     memset(word_index, 0xff, sizeof(word_index));
@@ -68,7 +69,8 @@ bool activate_deck(int level) {
         initialized[d] = true; progress_dirty = false; save_ok = storage_ok;
         load_progress(); cached_save_ok[d] = save_ok; dirty[d] = progress_dirty;
     }
-    progress_dirty = dirty[d]; save_ok = cached_save_ok[d] && storage_ok;
+    load_daily_progress();
+    progress_dirty = dirty[d]||daily_progress_dirty(); save_ok = cached_save_ok[d] && storage_ok;
     return true;
 }
 static void put32(unsigned char *p, uint32_t n) {
@@ -198,8 +200,10 @@ bool save_progress(void) {
         if (fclose(f)) ok=false;
     }
     free(data);
-    if (ok) { active_slots[d]=slot;sequences[d]=next_sequence;dirty[d]=progress_dirty=false; }
-    return cached_save_ok[d]=save_ok=ok;
+    if (ok) { active_slots[d]=slot;sequences[d]=next_sequence;dirty[d]=false; }
+    bool daily_ok=save_daily_progress();
+    progress_dirty=dirty[d]||daily_progress_dirty();
+    return cached_save_ok[d]=save_ok=ok&&daily_ok;
 }
 void mark_word(int i, bool marked) {
     if (i < 0 || i >= word_count) return;
@@ -242,6 +246,7 @@ bool reset_current_deck(void) {
 }
 void grade_word(int i,bool remembered) {
     if (i<0||i>=word_count) return;
+    record_daily_word(i);
     int d=deck_number();Progress *record=&progress[i];
     if (!record->studied) {
         record->studied=1;++new_serial[d];
