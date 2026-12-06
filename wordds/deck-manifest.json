@@ -1,0 +1,21 @@
+{
+  "source_nds_sha256": "334dfa6e5ddfc2270c7cc609a545371c54e06133d814690f7e44e5d8e0722df4",
+  "format": 21,
+  "decks": {
+    "4": {
+      "count": 4544,
+      "changed_definitions": 3730,
+      "before_definition_bytes": 324514,
+      "after_definition_bytes": 170023,
+      "tsv_sha256": "35efca6d9be878f8ec058f2a2369ac421b05724cb9695b93b8d0ba57d24bc0b5"
+    },
+    "6": {
+      "count": 6663,
+      "changed_definitions": 5315,
+      "before_definition_bytes": 568908,
+      "after_definition_bytes": 276720,
+      "tsv_sha256": "89e7e4cd310d44027fa22ec8af39237e106e721cae30c783a178bf1ed16865c1"
+    }
+  },
+  "hash_newlines": "LF"
+}

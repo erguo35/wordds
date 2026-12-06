@@ -4,12 +4,15 @@
 #include <time.h>
 #include <string.h>
 #include "model.h"
-enum Screen { CHOOSE, HOME, STUDY, BOOK, BOOK_CARD, STORAGE };
+enum Screen { CHOOSE, HOME, STUDY, BOOK, BOOK_CARD, STORAGE, DICT_SEARCH, DICT_DETAIL };
 static enum Screen screen = CHOOSE, help_return = CHOOSE;
+static enum Screen dictionary_return = CHOOSE;
 static u16 *top, *bottom;
 static int current = -1, page, reviewed, book_cursor, review_remaining;
 static bool revealed, book_review, storage_writable;
 static int book_list[MAX_WORDS], book_count;
+static char dictionary_query[64];
+static int dictionary_first, dictionary_hits, dictionary_cursor, dictionary_page;
 static const u16 BG = RGB15(2,4,7) | BIT(15), FG = RGB15(28,30,31) | BIT(15);
 static const u16 MUTED = RGB15(17,21,25) | BIT(15), BLUE = RGB15(5,14,21) | BIT(15);
 static const u16 GREEN = RGB15(4,15,12) | BIT(15), RED = RGB15(19,7,8) | BIT(15);
@@ -41,6 +44,7 @@ static void clipped(u16 *s,int x,int y,const char *p,int right,u16 color) {
 }
 static void center(u16 *s,int y,const char *p,u16 color) { text(s,(256-width(p))/2,y,p,color,1); }
 static void button(int y,const char *p,u16 color) { rect(bottom,12,y,232,34,color); center(bottom,y+9,p,FG); }
+static void menu_button(int y,const char *p,u16 color) { rect(bottom,12,y,232,28,color); center(bottom,y+6,p,color==BG?MUTED:FG); }
 static void half_buttons(const char *left,const char *right) {
     rect(bottom,12,132,112,32,RED); rect(bottom,132,132,112,32,GREEN);
     text(bottom,20,140,left,FG,1); text(bottom,140,140,right,FG,1);
@@ -78,6 +82,87 @@ static void draw_word(const char *s) {
         line[n]=0; text(top,(256-w*scale)/2,82+row*16*scale,line,FG,scale); ++row;
     }
 }
+static void dictionary_refresh(void) {
+    dictionary_bounds(dictionary_query,&dictionary_first,&dictionary_hits);
+    dictionary_cursor=0;dictionary_page=0;
+}
+static void dictionary_open(void) {
+    dictionary_return=screen;dictionary_query[0]=0;dictionary_refresh();screen=DICT_SEARCH;
+}
+static void dictionary_type(char c) {
+    size_t n=strlen(dictionary_query);
+    if (n<sizeof(dictionary_query)-1&&(c!=' '||n)) {
+        dictionary_query[n]=c;dictionary_query[n+1]=0;dictionary_refresh();
+    }
+}
+static void keyboard_key(int x,int y,int w,const char *label,u16 color) {
+    rect(bottom,x,y,w,24,color);text(bottom,x+(w-width(label))/2,y+4,label,FG,1);
+}
+static void draw_keyboard(void) {
+    center(bottom,2,"点击输入  A查看 X退格",MUTED);
+    const char *rows[]={"qwertyuiop","asdfghjkl","zxcvbnm"};
+    const int starts[]={8,20,44};
+    for (int r=0;r<3;++r) for (unsigned c=0;c<strlen(rows[r]);++c) {
+        char label[2]={rows[r][c],0};keyboard_key(starts[r]+(int)c*24,24+r*26,22,label,BLUE);
+    }
+    const char *extra[]={"-","'","空格","退格"};
+    for (int i=0;i<4;++i) keyboard_key(8+i*60,102,56,extra[i],BLUE);
+    const char *controls[]={"上","下","查看","清空","返回"};
+    for (int i=0;i<5;++i) keyboard_key(8+i*48,136,44,controls[i],i==2?GREEN:BLUE);
+    center(bottom,173,"离线查词，不改变学习进度",MUTED);
+}
+static int dictionary_touch(int x,int y) {
+    const char *rows[]={"qwertyuiop","asdfghjkl","zxcvbnm"};const int starts[]={8,20,44};
+    for (int row=0;row<3;++row) {
+        if (y>=24+row*26&&y<48+row*26&&x>=starts[row]) {
+            int col=(x-starts[row])/24;
+            if (col<(int)strlen(rows[row])&&x<starts[row]+col*24+22) dictionary_type(rows[row][col]);
+            return 0;
+        }
+    }
+    if (y>=102&&y<126&&x>=8&&x<244) {
+        int col=(x-8)/60;if (x>=8+col*60+56) return 0;
+        if (col==0) dictionary_type('-');else if (col==1) dictionary_type('\'');
+        else if (col==2) dictionary_type(' ');else return KEY_X;
+    }
+    if (y>=136&&y<160&&x>=8&&x<244) {
+        int col=(x-8)/48;const int actions[]={KEY_UP,KEY_DOWN,KEY_A,KEY_Y,KEY_B};
+        if (col<5&&x<8+col*48+44) return actions[col];
+    }
+    return 0;
+}
+static void draw_dictionary(void) {
+    char buf[96];
+    if (screen==DICT_SEARCH) {
+        center(top,32,"离线英汉词典",FG);
+        rect(top,12,54,232,23,BLUE);
+        const char *tail=dictionary_query;while (*tail&&width(tail)>216) ++tail;
+        text(top,18,57,*dictionary_query?tail:"输入英文单词…",*dictionary_query?FG:MUTED,1);
+        if (*dictionary_query) snprintf(buf,sizeof(buf),"匹配 %d词  上下选择",dictionary_hits);
+        else snprintf(buf,sizeof(buf),"共 %u词  输入字母筛选",builtin_dictionary_count);
+        center(top,80,buf,MUTED);
+        if (!dictionary_hits) center(top,127,"没有匹配的词条",MUTED);
+        else {
+            int first=(dictionary_cursor/5)*5;
+            for (int row=0;row<5&&first+row<dictionary_hits;++row) {
+                const DictEntry *entry=dictionary_get(dictionary_first+first+row);
+                if (first+row==dictionary_cursor) rect(top,12,98+row*17,232,17,BLUE);
+                if (entry) clipped(top,18,99+row*17,entry->word,238,FG);
+            }
+        }
+        draw_keyboard();
+    } else {
+        const DictEntry *entry=dictionary_get(dictionary_first+dictionary_cursor);
+        if (!entry) return;
+        text(top,14,32,"词典释义",MUTED,1);draw_word(entry->word);
+        center(top,150,"上 / 下 翻页   B 返回",MUTED);
+        center(top,173,"L / R 上一个 / 下一个",MUTED);
+        int pages=meaning_pages(entry->meaning,dictionary_page,true);
+        snprintf(buf,sizeof(buf),"释义 %d/%d",dictionary_page+1,pages);text(bottom,14,5,buf,MUTED,1);
+        half_buttons("L 上一个","R 下一个");
+        center(bottom,175,"查词不会修改背词记录",MUTED);
+    }
+}
 static void status_line(void) {
     const char *s=!storage_ok?"未连接存储：进度仅本次有效":
         !storage_writable||!save_ok?"保存失败：主页查看存储说明":
@@ -88,7 +173,8 @@ static void status_line(void) {
 static void draw(void) {
     char buf[128];
     rect(top,0,0,256,192,BG); rect(bottom,0,0,256,192,BG);
-    text(top,14,8,"WORDDS 2.0",FG,1);
+    text(top,14,8,"WORDDS 2.1",FG,1);
+    if (screen==DICT_SEARCH||screen==DICT_DETAIL) { draw_dictionary();return; }
     if (screen==STORAGE) {
         center(top,48,"模拟器保存设置",FG);
         center(top,80,"启用可写的虚拟SD卡",MUTED);
@@ -108,7 +194,8 @@ static void draw(void) {
         center(top,116,"错词自动收录，可随时重练",MUTED);
         snprintf(buf,sizeof(buf),"四级 %u词   六级 %u词",builtin_decks[0].count,builtin_decks[1].count);
         center(top,148,buf,MUTED);
-        button(28,"A  四级词汇",BLUE); button(74,"X  六级词汇",GREEN); button(120,"Y  存储说明",RED);
+        menu_button(20,"A  四级词汇",BLUE);menu_button(56,"X  六级词汇",GREEN);
+        menu_button(92,"Y  离线英汉词典",BLUE);menu_button(128,"SELECT  存储说明",RED);
         status_line(); return;
     }
     snprintf(buf,sizeof(buf),"%s  %d词%s",deck_label,word_count,deck_is_complete()?"":"（示例）");
@@ -123,7 +210,8 @@ static void draw(void) {
         snprintf(buf,sizeof(buf),"错词本 %d词",count_marked()); center(top,106,buf,FG);
         snprintf(buf,sizeof(buf),"本次已练 %d词",reviewed); center(top,134,buf,MUTED);
         center(top,170,"L / R 切换词库",MUTED);
-        button(28,"A  开始 / 继续学习",BLUE); button(74,"X  我的错词本",RED); button(120,"Y  存储说明",GREEN);
+        menu_button(20,"A  开始 / 继续学习",BLUE);menu_button(56,"X  我的错词本",RED);
+        menu_button(92,"Y  离线英汉词典",BLUE);menu_button(128,"SELECT  存储说明",GREEN);
     } else if (screen==BOOK) {
         center(top,70,"我的错词本",FG);
         snprintf(buf,sizeof(buf),"共 %d词",book_count); center(top,102,buf,FG);
@@ -172,11 +260,15 @@ static void grade(bool remembered) {
 }
 static void open_help(void) { help_return=screen; screen=STORAGE; }
 static int touch_action(int x,int y) {
+    if (screen==DICT_SEARCH) return dictionary_touch(x,y);
     if (x<12||x>=244) return 0;
     if (screen==CHOOSE||screen==HOME) {
-        if (y>=28&&y<62) return KEY_A;
-        if (y>=74&&y<108) return KEY_X;
-        if (y>=120&&y<154) return KEY_Y;
+        if (y>=20&&y<48) return KEY_A;
+        if (y>=56&&y<84) return KEY_X;
+        if (y>=92&&y<120) return KEY_Y;
+        if (y>=128&&y<156) return KEY_SELECT;
+    } else if (screen==DICT_DETAIL&&y>=132&&y<164) {
+        if (x<124) return KEY_L;if (x>=132) return KEY_R;
     } else if (screen==STORAGE&&y>=104&&y<138) return KEY_A;
     else if (screen==BOOK) {
         if (!book_count&&y>=122&&y<156) return KEY_B;
@@ -202,14 +294,38 @@ int main(void) {
         int k=keysDown()|(keysDownRepeat()&(KEY_UP|KEY_DOWN)); bool changed=k!=0;
         if (keysDown()&KEY_TOUCH) { touchPosition t; touchRead(&t); k|=touch_action(t.px,t.py); changed=true; }
         if (k&KEY_START) { if (storage_ok) storage_writable=probe_storage(); save_progress(); }
-        else if (screen==STORAGE) {
+        else if (screen==DICT_SEARCH) {
+            if (k&KEY_B) screen=dictionary_return;
+            else if (k&KEY_X) {
+                size_t n=strlen(dictionary_query);if (n) { dictionary_query[n-1]=0;dictionary_refresh(); }
+            } else if (k&KEY_Y) { dictionary_query[0]=0;dictionary_refresh(); }
+            else if (dictionary_hits) {
+                if (k&KEY_UP) dictionary_cursor=(dictionary_cursor+dictionary_hits-1)%dictionary_hits;
+                else if (k&KEY_DOWN) dictionary_cursor=(dictionary_cursor+1)%dictionary_hits;
+                else if (k&KEY_L) { dictionary_cursor-=5;if (dictionary_cursor<0) dictionary_cursor=0; }
+                else if (k&KEY_R) { dictionary_cursor+=5;if (dictionary_cursor>=dictionary_hits) dictionary_cursor=dictionary_hits-1; }
+                else if (k&KEY_A) { dictionary_page=0;screen=DICT_DETAIL; }
+            }
+        } else if (screen==DICT_DETAIL) {
+            const DictEntry *entry=dictionary_get(dictionary_first+dictionary_cursor);
+            if (k&KEY_B) screen=DICT_SEARCH;
+            else if (entry) {
+                if (k&(KEY_L|KEY_R)) {
+                    dictionary_cursor=(dictionary_cursor+dictionary_hits+(k&KEY_L?-1:1))%dictionary_hits;dictionary_page=0;
+                } else if (k&(KEY_UP|KEY_DOWN)) {
+                    int pages=meaning_pages(entry->meaning,dictionary_page,false);
+                    dictionary_page=(dictionary_page+pages+(k&KEY_UP?-1:1))%pages;
+                }
+            }
+        } else if (screen==STORAGE) {
             if (k&KEY_B) screen=help_return;
             else if (k&KEY_A) {
                 if (!storage_ok) storage_ok=fatInitDefault();
                 storage_writable=probe_storage(); if (current_level) save_progress();
             }
         } else if (screen==CHOOSE) {
-            if (k&KEY_Y) open_help();
+            if (k&KEY_SELECT) open_help();
+            else if (k&KEY_Y) dictionary_open();
             else if (k&(KEY_A|KEY_X)) {
                 center(bottom,158,"正在读取进度…",MUTED);
                 if (activate_deck(k&KEY_X?6:4)) {
@@ -219,7 +335,8 @@ int main(void) {
             }
         } else if (screen==HOME) {
             if (k&(KEY_L|KEY_R|KEY_B)) { save_progress(); screen=CHOOSE; }
-            else if (k&KEY_Y) open_help();
+            else if (k&KEY_SELECT) open_help();
+            else if (k&KEY_Y) dictionary_open();
             else if (k&KEY_X) { rebuild_book(); screen=BOOK; }
             else if (k&KEY_A) { book_review=false; current=-1; next_card(); screen=STUDY; }
         } else if (screen==BOOK) {

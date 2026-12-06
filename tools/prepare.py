@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 from pathlib import Path
+from definitions import unescape_tsv
 ROOT = Path(__file__).resolve().parents[1]
 MAX_WORDS = 12000
 def fnv(text: str) -> int:
@@ -17,11 +18,12 @@ def read_tsv(path: Path) -> list[tuple[str,str]]:
         if not line or line.startswith('#'): continue
         if '\t' not in line: raise ValueError(f'第{number}行缺少制表符')
         word,meaning=line.split('\t',1)
+        meaning=unescape_tsv(meaning)
         if not word or any(ord(c)<32 or ord(c)>0x2ff for c in word):
             raise ValueError(f'第{number}行词条含不支持的字符')
         if len(word.encode('utf-8'))>63 or not meaning or len(meaning.encode('utf-8'))>2047:
             raise ValueError(f'第{number}行词条/释义超限或为空')
-        if any(ord(c)<32 for c in meaning): raise ValueError(f'第{number}行释义含控制字符')
+        if any(ord(c)<32 and c!='\n' for c in meaning): raise ValueError(f'第{number}行释义含控制字符')
         key=fnv(word)
         if key in seen: raise ValueError(f'重复词条或哈希冲突：{word}')
         seen.add(key); entries.append((word,meaning))
@@ -33,6 +35,14 @@ def c_string(value: str) -> str:
 def write_builtin(decks: dict[int,list[tuple[str,str]]], output: Path, complete: bool) -> None:
     packed_bytes=sum(len((word+'\0'+meaning+'\0').encode('utf-8')) for entries in decks.values() for word,meaning in entries)
     if packed_bytes>1_500_000: raise ValueError('内置词库超过NDS内存预算1,500,000字节')
+    # Index words across both decks without duplicating their strings in RAM.
+    locations={}
+    for level in (6,4):
+        offset=0
+        for word,meaning in decks[level]:
+            key=bytes(c+32 if 65<=c<=90 else c for c in word.encode('utf-8'))
+            locations.setdefault(key,(level,offset,offset+len(word.encode('utf-8'))+1))
+            offset+=len((word+'\0'+meaning+'\0').encode('utf-8'))
     with output.open('w',encoding='utf-8',newline='\n') as out:
         out.write('/* WORDDS_FULL_BUILD */\n' if complete else '/* WORDDS_TEST_FIXTURES_ONLY */\n')
         out.write('#include "model.h"\n')
@@ -44,6 +54,11 @@ def write_builtin(decks: dict[int,list[tuple[str,str]]], output: Path, complete:
         for level in (4,6):
             out.write('{cet%d_data,sizeof(cet%d_data)-1,%d,%d,%s},\n'%(level,level,len(decks[level]),level,'true' if complete else 'false'))
         out.write('};\n')
+        out.write('const DictEntry builtin_dictionary[] = {\n')
+        for key in sorted(locations):
+            level,word_offset,meaning_offset=locations[key]
+            out.write('{cet%d_data+%d,cet%d_data+%d},\n'%(level,word_offset,level,meaning_offset))
+        out.write('};\nconst unsigned builtin_dictionary_count = sizeof(builtin_dictionary)/sizeof(builtin_dictionary[0]);\n')
 def patch_ascii_font(path: Path) -> None:
     from PIL import Image,ImageDraw,ImageFont
     import math
@@ -69,7 +84,7 @@ def main() -> None:
     paths={n:ROOT/f'wordds/cet{n}.tsv' for n in (4,6)}
     paths={n:path if path.exists() else ROOT/'wordds/words.tsv' for n,path in paths.items()}
     decks={n:read_tsv(path) for n,path in paths.items()}
-    complete=all('# WORDDS_FULL_V2' in path.read_text(encoding='utf-8').splitlines()[0] for path in paths.values())
+    complete=all('# WORDDS_FULL_V21' in path.read_text(encoding='utf-8').splitlines()[0] for path in paths.values())
     if args.require_full and (not complete or len(decks[4])<3500 or len(decks[6])<4500):
         raise ValueError('完整词库尚未导入；拒绝发布示例版')
     write_builtin(decks,ROOT/'source/demo_data.c',complete)

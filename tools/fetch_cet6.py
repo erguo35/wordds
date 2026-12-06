@@ -6,7 +6,10 @@ from urllib.request import Request,urlopen
 from urllib.parse import quote
 import argparse,json,random,sys,unicodedata,re,hashlib
 from prepare import ROOT,read_tsv,write_builtin
+from definitions import normalize_definition,escape_tsv
 BASE='https://raw.githubusercontent.com/KyleBing/english-vocabulary/master/'
+def tsv_digest(path):
+    return hashlib.sha256(path.read_bytes().replace(b'\r\n',b'\n')).hexdigest()
 def download(name):
     with urlopen(Request(BASE+quote(name),headers={'User-Agent':'WordDS/2.0'}),timeout=45) as response:
         raw=response.read(16*1024*1024+1)
@@ -42,9 +45,33 @@ def merge(*groups):
             key=word.casefold()
             if key not in records: records[key]=[word,[]]
             if meaning not in records[key][1]: records[key][1].append(meaning)
-    return [(word,'；'.join(parts)) for word,parts in records.values()]
+    return [(word,normalize_definition('；'.join(parts))) for word,parts in records.values()]
+
+def use_cached_decks():
+    path=ROOT/'wordds/deck-manifest.json'
+    if not path.exists(): return False
+    manifest=json.loads(path.read_text(encoding='utf-8'))
+    if manifest.get('format')!=21: return False
+    decks={}
+    for level in (4,6):
+        file=ROOT/f'wordds/cet{level}.tsv'
+        expected=manifest['decks'][str(level)]
+        if tsv_digest(file)!=expected['tsv_sha256']:
+            raise ValueError(f'CET{level}词表校验值变化，请核对修改并更新清单')
+        decks[level]=read_tsv(file)
+        if len(decks[level])!=expected['count']: raise ValueError('缓存词库数量不符')
+        if any(normalize_definition(m)!=m for _,m in decks[level]): raise ValueError('缓存释义尚未去重')
+    if not (ROOT/'licenses/CET6-BSD-3-Clause.txt').exists(): raise ValueError('缺少词库许可证')
+    write_builtin(decks,ROOT/'source/demo_data.c',True)
+    (ROOT/'wordds/words.tsv').write_text('# WordDS 2.1: vocabulary and dictionary are embedded in wordds.nds.\n',encoding='utf-8')
+    print('Using verified, bundled full word lists. Network download is not required.')
+    print(json.dumps(manifest,ensure_ascii=False,indent=2))
+    return True
 def main():
-    parser=argparse.ArgumentParser(); parser.add_argument('--alphabetical',action='store_true'); args=parser.parse_args()
+    parser=argparse.ArgumentParser(); parser.add_argument('--alphabetical',action='store_true')
+    parser.add_argument('--refresh',action='store_true',help='Download upstream again instead of using verified bundled full decks')
+    args=parser.parse_args()
+    if not args.refresh and use_cached_decks(): return
     source_names={4:['3 四级-乱序.txt','full_line_jsonl/simple/正序/四级.jsonl'],
                   6:['4 六级-乱序.txt','full_line_jsonl/simple/正序/六级.jsonl']}
     groups={}; receipts=[]
@@ -67,15 +94,16 @@ def main():
             entries.sort(key=lambda x:x[0].casefold())
             if not args.alphabetical: random.Random(20261206+level).shuffle(entries)
             temp=ROOT/f'wordds/cet{level}.tmp'; staged[level]=temp
-            temp.write_text('# WORDDS_FULL_V2; community sources; BSD-3-Clause\n'+
-                            '\n'.join(w+'\t'+m for w,m in entries)+'\n',encoding='utf-8')
+            temp.write_text('# WORDDS_FULL_V21; community sources; BSD-3-Clause\n'+
+                            '\n'.join(w+'\t'+escape_tsv(m) for w,m in entries)+'\n',encoding='utf-8')
             read_tsv(temp)
         # Also verifies the total on-device RAM budget before committing.
         write_builtin(decks,ROOT/'source/demo_data.c',True)
         for level,temp in staged.items(): temp.replace(ROOT/f'wordds/cet{level}.tsv')
         folder=ROOT/'licenses'; folder.mkdir(exist_ok=True)
         (folder/'CET6-BSD-3-Clause.txt').write_text(license_text,encoding='utf-8')
-        manifest={'source':BASE,'counts':{str(k):len(v) for k,v in decks.items()},'sources':receipts,
+        manifest={'format':21,'source':BASE,'counts':{str(k):len(v) for k,v in decks.items()},'sources':receipts,
+                  'decks':{str(k):{'count':len(v),'tsv_sha256':tsv_digest(ROOT/f'wordds/cet{k}.tsv')} for k,v in decks.items()},
                   'note':'All source entries imported and case-insensitively deduplicated; CET6 includes CET4 foundation.'}
         (ROOT/'wordds/deck-manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding='utf-8')
         # Legacy workflow uploads words.tsv. Provide the manifest there, NOT a stale 120-word deck.

@@ -229,3 +229,32 @@ const Glyph *lookup_glyph(uint32_t code) {
     if (lo < font_count && font_glyphs[lo].code == code) return &font_glyphs[lo];
     return code == '?' ? NULL : lookup_glyph('?');
 }
+
+static unsigned char ascii_lower(unsigned char c) {
+    return c >= 'A' && c <= 'Z' ? c + ('a'-'A') : c;
+}
+static int compare_prefix(const char *word, const char *query) {
+    while (*query) {
+        unsigned char a=ascii_lower((unsigned char)*word), b=ascii_lower((unsigned char)*query);
+        if (a!=b) return a<b?-1:1;
+        ++word; ++query;
+    }
+    return 0;
+}
+const DictEntry *dictionary_get(int index) {
+    return index>=0 && (unsigned)index<builtin_dictionary_count ? &builtin_dictionary[index] : NULL;
+}
+void dictionary_bounds(const char *query, int *first, int *count) {
+    if (!query) query="";
+    int lo=0,hi=(int)builtin_dictionary_count;
+    while (lo<hi) {
+        int mid=lo+(hi-lo)/2;
+        if (compare_prefix(builtin_dictionary[mid].word,query)<0) lo=mid+1; else hi=mid;
+    }
+    *first=lo;hi=(int)builtin_dictionary_count;
+    while (lo<hi) {
+        int mid=lo+(hi-lo)/2;
+        if (compare_prefix(builtin_dictionary[mid].word,query)<=0) lo=mid+1; else hi=mid;
+    }
+    *count=lo-*first;
+}

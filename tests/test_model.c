@@ -9,6 +9,21 @@ static void erase_saves(void) {
 }
 int main(void) {
     storage_ok=false;assert(activate_deck(6));assert(word_count>=100);
+    /* Dictionary search is independent of the selected learning deck and progress. */
+    int first,hits,first2,hits2;Progress *saved_pointer=progress;int saved_level=current_level;
+    dictionary_bounds("convention",&first,&hits);assert(hits>=1);
+    const DictEntry *found=dictionary_get(first);assert(found&&strcmp(found->word,"convention")==0);
+    assert(strchr(found->meaning,'\n'));
+    dictionary_bounds("CONV",&first,&hits);dictionary_bounds("conv",&first2,&hits2);
+    assert(first==first2&&hits==hits2);
+    dictionary_bounds("run",&first,&hits);assert(hits>0);
+    for (int i=0;i<hits;++i) assert(compare_prefix(dictionary_get(first+i)->word,"run")==0);
+    if (first>0) assert(compare_prefix(dictionary_get(first-1)->word,"run")!=0);
+    if ((unsigned)(first+hits)<builtin_dictionary_count) assert(compare_prefix(dictionary_get(first+hits)->word,"run")!=0);
+    dictionary_bounds("zzzzzz-not-a-word",&first,&hits);assert(hits==0);
+    dictionary_bounds("",&first,&hits);assert(first==0&&(unsigned)hits==builtin_dictionary_count);
+    assert(dictionary_get(-1)==NULL&&dictionary_get((int)builtin_dictionary_count)==NULL);
+    assert(current_level==saved_level&&progress==saved_pointer&&progress[0].correct==0&&progress[0].wrong==0);
     assert(select_next(-1,0,1700000000u)==0);
     grade_word(0,false,1700000000u);assert(progress[0].marked&&progress[0].wrong==1);
     assert(progress[0].due==1700000060u);assert(count_marked()==1);
