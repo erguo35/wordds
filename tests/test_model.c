@@ -1,8 +1,27 @@
 #define WORDDS_DATA_DIR "test_data"
 #include "../source/model.c"
 #include <assert.h>
+#include <strings.h>
 const Glyph font_glyphs[]={{63,8,{0}}};
 const unsigned font_count=1;
+/* Compare binary-search results against an independent linear reference.
+   A legitimate query may have zero results; no particular word is assumed. */
+static void check_dictionary_prefix(const char *query) {
+    int first,hits,expected=0,expected_first=-1;
+    size_t length=strlen(query);
+    for (unsigned i=0;i<builtin_dictionary_count;++i) {
+        const DictEntry *entry=dictionary_get((int)i);
+        assert(entry);
+        if (strncasecmp(entry->word,query,length)==0) {
+            if (expected_first<0) expected_first=(int)i;
+            ++expected;
+        }
+    }
+    dictionary_bounds(query,&first,&hits);
+    assert(first>=0&&(unsigned)first<=builtin_dictionary_count);
+    assert(hits==expected);
+    if (expected) assert(first==expected_first);
+}
 static void erase_saves(void) {
     const char *files[]={"cet4-0.dat","cet4-1.dat","cet6-0.dat","cet6-1.dat","progress0.dat","progress1.dat"};
     for (unsigned i=0;i<sizeof(files)/sizeof(files[0]);++i) { char p[128];snprintf(p,sizeof(p),WORDDS_DATA_DIR "/%s",files[i]);remove(p); }
@@ -16,10 +35,16 @@ int main(void) {
     assert(strchr(found->meaning,'\n'));
     dictionary_bounds("CONV",&first,&hits);dictionary_bounds("conv",&first2,&hits2);
     assert(first==first2&&hits==hits2);
-    dictionary_bounds("run",&first,&hits);assert(hits>0);
-    for (int i=0;i<hits;++i) assert(compare_prefix(dictionary_get(first+i)->word,"run")==0);
-    if (first>0) assert(compare_prefix(dictionary_get(first-1)->word,"run")!=0);
-    if ((unsigned)(first+hits)<builtin_dictionary_count) assert(compare_prefix(dictionary_get(first+hits)->word,"run")!=0);
+    check_dictionary_prefix("run");
+    check_dictionary_prefix("conven");
+    check_dictionary_prefix("CONV");
+    check_dictionary_prefix("zzzzzz-not-a-word");
+    check_dictionary_prefix("");
+    for (unsigned i=0;i<builtin_dictionary_count;i+=997) {
+        char prefix[4];const char *word=dictionary_get((int)i)->word;
+        size_t n=strlen(word);if (n>3) n=3;
+        memcpy(prefix,word,n);prefix[n]=0;check_dictionary_prefix(prefix);
+    }
     dictionary_bounds("zzzzzz-not-a-word",&first,&hits);assert(hits==0);
     dictionary_bounds("",&first,&hits);assert(first==0&&(unsigned)hits==builtin_dictionary_count);
     assert(dictionary_get(-1)==NULL&&dictionary_get((int)builtin_dictionary_count)==NULL);
