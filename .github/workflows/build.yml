@@ -1,0 +1,58 @@
+name: Build WordDS
+
+on:
+  workflow_dispatch:
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate assets
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+
+      - name: Test scheduler and save recovery
+        run: |
+          gcc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Iinclude tests/test_model.c source/demo_data.c -o /tmp/wordds-test
+          /tmp/wordds-test
+
+      - name: Import community CET6 deck
+        run: |
+          python3 tools/fetch_cet6.py
+          python3 tools/prepare.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prepared-cet6
+          path: |
+            wordds/words.tsv
+            licenses/CET6-BSD-3-Clause.txt
+            source/demo_data.c
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: prepared-cet6
+          path: .
+
+      - name: Compile NDS
+        run: make -j2
+
+      - name: Package for TF card
+        run: |
+          mkdir -p release
+          cp wordds.nds release/
+          cp -r wordds licenses release/
+          cp README.md release/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WordDS-R4
+          path: release/
