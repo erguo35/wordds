@@ -2,24 +2,30 @@
 #define WORDDS_MODEL_H
 #include <stdint.h>
 #include <stdbool.h>
-#define MAX_WORDS 8000
+#define MAX_WORDS 12000
 #define MAX_DECK_BYTES (1024 * 1024)
-typedef struct { char *word; char *meaning; uint32_t id; } Word;
-typedef struct { uint32_t due; uint16_t correct, wrong; uint8_t level; } Progress;
+typedef struct { const char *word, *meaning; uint32_t id; } Word;
+typedef struct { uint32_t due; uint16_t correct, wrong; uint8_t level, marked; } Progress;
 typedef struct { uint16_t code; uint8_t width; uint8_t bits[32]; } Glyph;
+typedef struct { const char *data; unsigned bytes, count; int level; bool complete; } BuiltinDeck;
 extern const Glyph font_glyphs[];
 extern const unsigned font_count;
-extern const char demo_deck[];
+extern const BuiltinDeck builtin_decks[2];
 extern Word words[MAX_WORDS];
-extern Progress progress[MAX_WORDS];
-extern int word_count;
-extern bool storage_ok, save_ok;
+extern Progress *progress;
+extern int word_count, current_level;
+extern bool storage_ok, save_ok, progress_dirty;
 extern const char *deck_label;
 uint32_t word_id(const char *text);
-bool load_deck(void);
+bool activate_deck(int level);
+bool deck_is_complete(void);
 void load_progress(void);
 bool save_progress(void);
+bool probe_storage(void);
 void grade_word(int index, bool remembered, uint32_t now);
+void mark_word(int index, bool marked);
+int count_marked(void);
+int notebook_next(int current, int direction);
 int select_next(int current, int mode, uint32_t now);
 uint32_t next_utf8(const char **text);
 const Glyph *lookup_glyph(uint32_t code);

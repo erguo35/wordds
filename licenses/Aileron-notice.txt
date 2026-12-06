@@ -1,0 +1,10 @@
+WordDS v2 uses the Aileron Regular subset embedded in Pillow's default font
+for basic Latin characters. Aileron by Sora Sagano is dedicated to the public
+domain under CC0 1.0.
+
+Original font: https://www.dotcolon.net/font/aileron
+Font rasterizer: Pillow ImageFont.load_default(size=14)
+Pillow project: https://github.com/python-pillow/Pillow
+CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/
+
+The remaining glyphs retain their existing Noto-derived OFL 1.1 notices.

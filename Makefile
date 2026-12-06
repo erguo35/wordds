@@ -14,7 +14,7 @@ ASFLAGS := -g $(ARCH)
 LDFLAGS = -specs=ds_arm9.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 LIBS := -lfat -lnds9
 LIBDIRS := $(LIBNDS) $(PORTLIBS)
-GAME_TITLE := WordDS CET-6
+GAME_TITLE := WordDS CET-4 CET-6
 GAME_SUBTITLE1 := Vocabulary Practice
 GAME_SUBTITLE2 := R4 / Nintendo DS
 export GAME_TITLE GAME_SUBTITLE1 GAME_SUBTITLE2
@@ -30,8 +30,10 @@ export LIBPATHS := $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 export LD := $(CC)
 .PHONY: all $(BUILD) clean
 all: $(BUILD)
+	@$(DEVKITARM)/bin/arm-none-eabi-size $(TARGET).elf | awk 'NR == 2 { print "ARM9 image + static RAM:", $$4, "bytes"; if ($$4 > 3500000) { print "RAM budget exceeded"; exit 1 } }'
 $(BUILD):
-	@test -f source/font_data.c || (echo 'Missing font: run python tools/prepare.py --font FONT.ttf'; exit 1)
+	@test -f source/font_data.c || (echo 'Missing font: restore source/font_data.c from the update package'; exit 1)
+	@grep -q WORDDS_FULL_BUILD source/demo_data.c || (echo 'Run python tools/fetch_cet6.py and python tools/prepare.py to import BOTH full decks'; exit 1)
 	@mkdir -p $@
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 clean:
