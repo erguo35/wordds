@@ -4,6 +4,7 @@
 #include <time.h>
 #include <string.h>
 #include "model.h"
+#include "voice.h"
 enum Screen { CHOOSE, HOME, STUDY, BOOK, BOOK_CARD, STORAGE, DICT_SEARCH, DICT_DETAIL };
 static enum Screen screen = CHOOSE, help_return = CHOOSE;
 static enum Screen dictionary_return = CHOOSE;
@@ -13,6 +14,7 @@ static bool revealed, book_review, storage_writable;
 static int book_list[MAX_WORDS], book_count;
 static char dictionary_query[64];
 static int dictionary_first, dictionary_hits, dictionary_cursor, dictionary_page;
+static int voice_message_frames;
 static const u16 BG = RGB15(2,4,7) | BIT(15), FG = RGB15(28,30,31) | BIT(15);
 static const u16 MUTED = RGB15(17,21,25) | BIT(15), BLUE = RGB15(5,14,21) | BIT(15);
 static const u16 GREEN = RGB15(4,15,12) | BIT(15), RED = RGB15(19,7,8) | BIT(15);
@@ -46,8 +48,14 @@ static void center(u16 *s,int y,const char *p,u16 color) { text(s,(256-width(p))
 static void button(int y,const char *p,u16 color) { rect(bottom,12,y,232,34,color); center(bottom,y+9,p,FG); }
 static void menu_button(int y,const char *p,u16 color) { rect(bottom,12,y,232,28,color); center(bottom,y+6,p,color==BG?MUTED:FG); }
 static void half_buttons(const char *left,const char *right) {
-    rect(bottom,12,132,112,32,RED); rect(bottom,132,132,112,32,GREEN);
-    text(bottom,20,140,left,FG,1); text(bottom,140,140,right,FG,1);
+    rect(bottom,12,144,112,24,RED); rect(bottom,132,144,112,24,GREEN);
+    text(bottom,20,148,left,FG,1); text(bottom,140,148,right,FG,1);
+}
+static bool word_screen(void) {
+    return screen==DICT_DETAIL||((screen==STUDY||screen==BOOK_CARD)&&current>=0);
+}
+static void voice_button(void) {
+    rect(bottom,12,120,232,20,BLUE);center(bottom,122,"SELECT 英式发音",FG);
 }
 static int meaning_pages(const char *s,int selected,bool paint) {
     int x=16,line=0;
@@ -66,10 +74,10 @@ static void rebuild_book(void) {
     if (book_cursor>=book_count) book_cursor=book_count-1;
     if (book_cursor<0) book_cursor=0;
 }
-static void draw_word(const char *s) {
+static int draw_word(const char *s) {
     int scale=width(s)<=112?2:1;
     int row=0; const char *p=s;
-    while (*p&&row<4) {
+    while (*p&&row<3) {
         char line[64]; int n=0,w=0;
         while (*p&&n<63) {
             const char *after=p; uint32_t code=next_utf8(&after);
@@ -79,7 +87,32 @@ static void draw_word(const char *s) {
             w+=next;
         }
         if (!n) break;
-        line[n]=0; text(top,(256-w*scale)/2,82+row*16*scale,line,FG,scale); ++row;
+        line[n]=0; text(top,(256-w*scale)/2,76+row*16*scale,line,FG,scale); ++row;
+    }
+    return 76+row*16*scale;
+}
+static int ipa_advance(uint32_t code) {
+    if (code>=0x300&&code<=0x36f) return 0;
+    const Glyph *g=lookup_glyph(code);return g?g->width:8;
+}
+static void draw_phonetic(const char *word,int y) {
+    const DictEntry *entry=dictionary_exact(word);
+    if (!entry||!entry->phonetic||!*entry->phonetic) return;
+    const char *p=entry->phonetic;
+    for (int row=0;*p&&row<2&&y+row*16<=138;++row) {
+        const char *end=p;int length=0;
+        while (*end) {
+            const char *next=end;int advance=ipa_advance(next_utf8(&next));
+            if (length+advance>224) break;
+            length+=advance;end=next;
+        }
+        if (end==p) break;
+        int x=(256-length)/2,previous_center=x;
+        while (p<end) {
+            uint32_t code=next_utf8(&p);int advance=ipa_advance(code);
+            if (!advance) glyph(top,previous_center-8,y+row*16,code,MUTED,1);
+            else { glyph(top,x,y+row*16,code,MUTED,1);previous_center=x+advance/2;x+=advance; }
+        }
     }
 }
 static void dictionary_refresh(void) {
@@ -154,17 +187,19 @@ static void draw_dictionary(void) {
     } else {
         const DictEntry *entry=dictionary_get(dictionary_first+dictionary_cursor);
         if (!entry) return;
-        text(top,14,32,"词典释义",MUTED,1);draw_word(entry->word);
-        center(top,150,"上 / 下 翻页   B 返回",MUTED);
+        text(top,14,32,"词典释义 / 英式音标",MUTED,1);
+        int word_end=draw_word(entry->word);draw_phonetic(entry->word,word_end+4);
+        center(top,151,"上 / 下 翻页   B 返回",MUTED);
         center(top,173,"L / R 上一个 / 下一个",MUTED);
         int pages=meaning_pages(entry->meaning,dictionary_page,true);
         snprintf(buf,sizeof(buf),"释义 %d/%d",dictionary_page+1,pages);text(bottom,14,5,buf,MUTED,1);
         half_buttons("L 上一个","R 下一个");
-        center(bottom,175,"查词不会修改背词记录",MUTED);
+        voice_button();
+        clipped(bottom,8,175,voice_message_frames?voice_status():"查词不会修改背词记录",248,MUTED);
     }
 }
 static void status_line(void) {
-    const char *s=!storage_ok?"未连接存储：进度仅本次有效":
+    const char *s=voice_message_frames&&word_screen()?voice_status():!storage_ok?"未连接存储：进度仅本次有效":
         !storage_writable||!save_ok?"保存失败：主页查看存储说明":
         progress_dirty?"进度待保存：START 保存":"存储正常，进度已保存";
     /* Chinese status remains a fixed 16px grid. */
@@ -173,7 +208,7 @@ static void status_line(void) {
 static void draw(void) {
     char buf[128];
     rect(top,0,0,256,192,BG); rect(bottom,0,0,256,192,BG);
-    text(top,14,8,"WORDDS 2.1",FG,1);
+    text(top,14,8,"WORDDS 2.2",FG,1);
     if (screen==DICT_SEARCH||screen==DICT_DETAIL) { draw_dictionary();return; }
     if (screen==STORAGE) {
         center(top,48,"模拟器保存设置",FG);
@@ -233,9 +268,10 @@ static void draw(void) {
         center(top,120,"错词会保留在错词本中",MUTED); button(72,"B  返回主页",BLUE);
     } else {
         snprintf(buf,sizeof(buf),"%s  本次 %d",screen==BOOK_CARD?"错词浏览":book_review?"错词重练":"学习",reviewed);
-        text(top,14,57,buf,MUTED,1); draw_word(words[current].word);
+        text(top,14,57,buf,MUTED,1);
+        int word_end=draw_word(words[current].word);draw_phonetic(words[current].word,word_end+4);
         snprintf(buf,sizeof(buf),"记住 %u次  忘记 %u次",progress[current].correct,progress[current].wrong);
-        center(top,150,buf,MUTED);
+        center(top,151,buf,MUTED);
         center(top,173,progress[current].marked?"X 移出错词本":"X 加入错词本",MUTED);
         if (screen==BOOK_CARD||revealed) {
             int pages=meaning_pages(words[current].meaning,page,true);
@@ -243,8 +279,9 @@ static void draw(void) {
             if (screen==BOOK_CARD) half_buttons("L 上一个","R 下一个");
             else half_buttons("Y 不认识","A 认识");
         } else {
-            center(bottom,30,"先回忆一下它的意思",MUTED); button(72,"A  查看释义",BLUE); center(bottom,132,"B 返回主页",MUTED);
+            center(bottom,30,"先回忆一下它的意思",MUTED); button(72,"A  查看释义",BLUE); center(bottom,148,"B 返回主页",MUTED);
         }
+        voice_button();
     }
     status_line();
 }
@@ -262,22 +299,23 @@ static void open_help(void) { help_return=screen; screen=STORAGE; }
 static int touch_action(int x,int y) {
     if (screen==DICT_SEARCH) return dictionary_touch(x,y);
     if (x<12||x>=244) return 0;
+    if (word_screen()&&y>=120&&y<140) return KEY_SELECT;
     if (screen==CHOOSE||screen==HOME) {
         if (y>=20&&y<48) return KEY_A;
         if (y>=56&&y<84) return KEY_X;
         if (y>=92&&y<120) return KEY_Y;
         if (y>=128&&y<156) return KEY_SELECT;
-    } else if (screen==DICT_DETAIL&&y>=132&&y<164) {
+    } else if (screen==DICT_DETAIL&&y>=144&&y<168) {
         if (x<124) return KEY_L;if (x>=132) return KEY_R;
     } else if (screen==STORAGE&&y>=104&&y<138) return KEY_A;
     else if (screen==BOOK) {
         if (!book_count&&y>=122&&y<156) return KEY_B;
         int row=(y-27)/19,first=(book_cursor/5)*5;
         if (book_count&&y>=27&&y<122&&first+row<book_count) { book_cursor=first+row; return 0; }
-        if (book_count&&y>=132&&y<164) return x<124?KEY_A:x>=132?KEY_X:0;
+        if (book_count&&y>=144&&y<168) return x<124?KEY_A:x>=132?KEY_X:0;
     } else if ((screen==STUDY||screen==BOOK_CARD)&&current<0&&y>=72&&y<106) return KEY_B;
     else if (screen==STUDY&&!revealed&&y>=72&&y<106) return KEY_A;
-    else if ((screen==BOOK_CARD||revealed)&&y>=132&&y<164) {
+    else if ((screen==BOOK_CARD||revealed)&&y>=144&&y<168) {
         if (x<124) return screen==BOOK_CARD?KEY_L:KEY_Y;
         if (x>=132) return screen==BOOK_CARD?KEY_R:KEY_A;
     }
@@ -288,12 +326,17 @@ int main(void) {
     vramSetBankA(VRAM_A_MAIN_BG); vramSetBankC(VRAM_C_SUB_BG);
     int a=bgInit(3,BgType_Bmp16,BgSize_B16_256x256,0,0),b=bgInitSub(3,BgType_Bmp16,BgSize_B16_256x256,0,0);
     top=bgGetGfxPtr(a); bottom=bgGetGfxPtr(b); lcdMainOnTop(); draw();
-    storage_ok=fatInitDefault(); storage_writable=probe_storage(); draw();
+    storage_ok=fatInitDefault(); storage_writable=probe_storage();voice_init();draw();
     while (pmMainLoop()) {
         swiWaitForVBlank(); scanKeys();
         int k=keysDown()|(keysDownRepeat()&(KEY_UP|KEY_DOWN)); bool changed=k!=0;
+        if (voice_message_frames>0&&!--voice_message_frames) changed=true;
         if (keysDown()&KEY_TOUCH) { touchPosition t; touchRead(&t); k|=touch_action(t.px,t.py); changed=true; }
         if (k&KEY_START) { if (storage_ok) storage_writable=probe_storage(); save_progress(); }
+        else if ((k&KEY_SELECT)&&word_screen()) {
+            const DictEntry *entry=screen==DICT_DETAIL?dictionary_get(dictionary_first+dictionary_cursor):NULL;
+            voice_play(entry?entry->word:words[current].word);voice_message_frames=240;
+        }
         else if (screen==DICT_SEARCH) {
             if (k&KEY_B) screen=dictionary_return;
             else if (k&KEY_X) {

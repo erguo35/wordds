@@ -4,9 +4,20 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 from definitions import normalize_definition,escape_tsv,unescape_tsv,blocks,split_top,base_and_qualifiers
 from prepare import ROOT,read_tsv,write_builtin
 class DefinitionTests(unittest.TestCase):
+    def test_reported_congratulate_duplicate_pos(self):
+        self.assertEqual(normalize_definition('v. 祝贺，向…道喜；vt. 祝贺，向…道喜'),'v. 祝贺，向…道喜')
+    def test_reported_congratulation_synonyms(self):
+        self.assertEqual(normalize_definition('n. 祝贺；祝贺词；贺词；恭喜','congratulation'),'n. 祝贺，恭喜，贺词')
+    def test_unclassified_same_pos_stays_together(self):
+        self.assertEqual(normalize_definition('n. 祝贺；贺词；恭喜'),'n. 祝贺，贺词，恭喜')
+    def test_capitalization_is_not_countability(self):
+        self.assertEqual(normalize_definition('n. 代表大会；[C-]国会，议会','congress'),
+                         'n. 代表大会\n（首字母大写）国会，议会')
+        self.assertEqual(normalize_definition('n. [C]会议'),'n. （可数）会议')
+        self.assertEqual(normalize_definition('n. [U]水'),'n. （不可数）水')
     def test_reported_convention(self):
         value='n. 公约，（换俘等）协定；n. 习俗， 惯例； 公约； 会议；n. 习俗，惯例；公约'
-        self.assertEqual(normalize_definition(value),'n. 公约，（换俘等）协定\n习俗，惯例\n会议')
+        self.assertEqual(normalize_definition(value,'convention'),'n. 习俗，惯例\n公约，（换俘等）协定\n会议')
     def test_punctuation_and_space_dedup(self):
         self.assertEqual(normalize_definition('n. 习俗, 惯例；n. 习俗，惯例'),'n. 习俗，惯例')
     def test_keep_different_pos(self):
@@ -33,12 +44,12 @@ class DefinitionTests(unittest.TestCase):
             entries=read_tsv(ROOT/f'wordds/cet{level}.tsv')
             self.assertEqual(len(entries),4544 if level==4 else 6663)
             for word,meaning in entries:
-                self.assertEqual(normalize_definition(meaning),meaning,word)
+                self.assertEqual(normalize_definition(meaning,word),meaning,word)
     def test_generated_dictionary_offsets_and_sort(self):
         decks={n:read_tsv(ROOT/f'wordds/cet{n}.tsv') for n in (4,6)}
         packed={n:b''.join((w+'\0'+m+'\0').encode('utf-8') for w,m in entries) for n,entries in decks.items()}
         code=(ROOT/'source/demo_data.c').read_text(encoding='utf-8')
-        rows=re.findall(r'^\{cet([46])_data\+(\d+),cet([46])_data\+(\d+)\},',code,re.M)
+        rows=re.findall(r'^\{cet([46])_data\+(\d+),cet([46])_data\+(\d+),"[^"\n]*",\d+,\d+\},',code,re.M)
         self.assertEqual(len(rows),6663)
         words=[]
         for level,a,level2,b in rows:

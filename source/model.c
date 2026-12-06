@@ -258,3 +258,8 @@ void dictionary_bounds(const char *query, int *first, int *count) {
     }
     *count=lo-*first;
 }
+const DictEntry *dictionary_exact(const char *word) {
+    int first,count;dictionary_bounds(word,&first,&count);
+    const DictEntry *entry=count?dictionary_get(first):NULL;
+    return entry&&strlen(entry->word)==strlen(word)?entry:NULL;
+}

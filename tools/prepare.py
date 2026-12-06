@@ -43,8 +43,16 @@ def write_builtin(decks: dict[int,list[tuple[str,str]]], output: Path, complete:
             key=bytes(c+32 if 65<=c<=90 else c for c in word.encode('utf-8'))
             locations.setdefault(key,(level,offset,offset+len(word.encode('utf-8'))+1))
             offset+=len((word+'\0'+meaning+'\0').encode('utf-8'))
+    media_path=ROOT/'wordds/media-uk.json'
+    media=json.loads(media_path.read_text(encoding='utf-8')) if media_path.exists() else {}
+    voices=media.get('entries',{})
+    ready=bool(voices) and set(voices)=={key.decode('utf-8') for key in locations}
+    if ready:
+        from build_media import validate_pack
+        validate_pack(ROOT/'wordds/voice-uk.pak',media,{key.decode('utf-8') for key in locations})
     with output.open('w',encoding='utf-8',newline='\n') as out:
         out.write('/* WORDDS_FULL_BUILD */\n' if complete else '/* WORDDS_TEST_FIXTURES_ONLY */\n')
+        if ready: out.write('/* WORDDS_MEDIA_READY */\n')
         out.write('#include "model.h"\n')
         for level in (4,6):
             out.write(f'static const char cet{level}_data[] =\n')
@@ -57,8 +65,13 @@ def write_builtin(decks: dict[int,list[tuple[str,str]]], output: Path, complete:
         out.write('const DictEntry builtin_dictionary[] = {\n')
         for key in sorted(locations):
             level,word_offset,meaning_offset=locations[key]
-            out.write('{cet%d_data+%d,cet%d_data+%d},\n'%(level,word_offset,level,meaning_offset))
+            item=voices.get(key.decode('utf-8'),{}) if ready else {}
+            out.write('{cet%d_data+%d,cet%d_data+%d,%s,%d,%d},\n'%(level,word_offset,level,meaning_offset,
+                c_string(item.get('ipa','')),item.get('offset',0),item.get('size',0)))
         out.write('};\nconst unsigned builtin_dictionary_count = sizeof(builtin_dictionary)/sizeof(builtin_dictionary[0]);\n')
+        signature=bytes.fromhex(media['signature']) if ready else bytes(16)
+        out.write('const unsigned char voice_pack_signature[16] = {%s};\n'%','.join(map(str,signature)))
+        out.write('const unsigned voice_pack_count = %d;\n'%(len(voices) if ready else 0))
 def patch_ascii_font(path: Path) -> None:
     from PIL import Image,ImageDraw,ImageFont
     import math
@@ -80,14 +93,17 @@ def main() -> None:
     parser=argparse.ArgumentParser()
     parser.add_argument('--fix-ascii',action='store_true')
     parser.add_argument('--require-full',action='store_true')
+    parser.add_argument('--require-media',action='store_true')
     args=parser.parse_args()
     paths={n:ROOT/f'wordds/cet{n}.tsv' for n in (4,6)}
     paths={n:path if path.exists() else ROOT/'wordds/words.tsv' for n,path in paths.items()}
     decks={n:read_tsv(path) for n,path in paths.items()}
-    complete=all('# WORDDS_FULL_V21' in path.read_text(encoding='utf-8').splitlines()[0] for path in paths.values())
+    complete=all('# WORDDS_FULL_V22' in path.read_text(encoding='utf-8').splitlines()[0] for path in paths.values())
     if args.require_full and (not complete or len(decks[4])<3500 or len(decks[6])<4500):
         raise ValueError('完整词库尚未导入；拒绝发布示例版')
     write_builtin(decks,ROOT/'source/demo_data.c',complete)
+    if args.require_media and 'WORDDS_MEDIA_READY' not in (ROOT/'source/demo_data.c').read_text(encoding='utf-8'):
+        raise ValueError('UK音标/语音未生成完整，请先运行tools/build_media.py')
     if args.fix_ascii: patch_ascii_font(ROOT/'source/font_data.c')
     print(f'Embedded CET4={len(decks[4])}, CET6={len(decks[6])}; complete={complete}')
 if __name__=='__main__': main()

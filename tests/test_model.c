@@ -32,6 +32,9 @@ int main(void) {
     int first,hits,first2,hits2;Progress *saved_pointer=progress;int saved_level=current_level;
     dictionary_bounds("convention",&first,&hits);assert(hits>=1);
     const DictEntry *found=dictionary_get(first);assert(found&&strcmp(found->word,"convention")==0);
+    assert(dictionary_exact("CONVENTION")==found);
+    assert(dictionary_exact("conven")==NULL);
+    assert(dictionary_exact("zzzzzz-not-a-word")==NULL);
     assert(strchr(found->meaning,'\n'));
     dictionary_bounds("CONV",&first,&hits);dictionary_bounds("conv",&first2,&hits2);
     assert(first==first2&&hits==hits2);

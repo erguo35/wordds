@@ -21,7 +21,7 @@ class AssetTests(unittest.TestCase):
             code=path.read_text(encoding='utf-8');self.assertIn('w299',code);self.assertNotIn('\\u0000',code)
             self.assertIn('\\000',code);self.assertIn(',300,4,true}',code)
     def test_merge_includes_foundation(self):
-        self.assertEqual(merge([('word','甲')],[('Word','乙'),('base','基础')]),[('word','甲\n乙'),('base','基础')])
+        self.assertEqual(merge([('word','甲')],[('Word','乙'),('base','基础')]),[('word','甲，乙'),('base','基础')])
     def test_jsonl_translation(self):
         raw=(json.dumps({'word':'test','translations':[{'translation':'测试','type':'n'}]},ensure_ascii=False)+'\n').encode()
         self.assertEqual(parse_jsonl(raw),[('test','n. 测试')])

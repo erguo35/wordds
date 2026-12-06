@@ -2,12 +2,15 @@
 from __future__ import annotations
 import re
 import unicodedata
+import json
+from pathlib import Path
+from functools import lru_cache
 PARTS = r'vt|vi|adj|adv|prep|pron|conj|aux|int|num|art|abbr|det|modal|phr|pl|n|v|a|ad'
 POS = re.compile(r'(?<![A-Za-z])((?:'+PARTS+r')\.(?:\s*[&/]\s*(?:'+PARTS+r')\.)*)',re.I)
 PAIRS = {'(':')','（':'）','[':']','【':'】','{':'}','〈':'〉','《':'》'}
 def pos_name(value: str) -> str:
     names=re.findall(r'[A-Za-z]+',value.lower())
-    names=[{'a':'adj','ad':'adv'}.get(n,n) for n in names]
+    names=[{'a':'adj','ad':'adv','vt':'v','vi':'v'}.get(n,n) for n in names]
     return '/'.join(dict.fromkeys(names))
 def split_top(value: str, separators: str) -> list[str]:
     stack=[];pieces=[];start=0
@@ -46,7 +49,7 @@ def base_and_qualifiers(value: str) -> tuple[str,str]:
         else:base.append(ch)
     # Do not collapse wholly parenthesized expressions into the same empty key.
     return normalized(''.join(base)) or normalized(value),normalized(''.join(qualifiers))
-def normalize_definition(value: str) -> str:
+def _deduplicate(value: str) -> str:
     groups=[];seen={}
     for kind,clause in blocks(value):
         atoms=[]
@@ -72,6 +75,38 @@ def normalize_definition(value: str) -> str:
         result.append(prefix+'，'.join(atom['text'] for atom in atoms))
         last_kind=kind
     return '\n'.join(result)
+
+def usage_labels(value: str) -> str:
+    # [C-] is a capitalization cue, distinct from countability [C].
+    value=re.sub(r'\[\s*[A-Z]\s*[-~～]\s*\]','（首字母大写）',value)
+    value=re.sub(r'\[\s*C\s*[/,]\s*U\s*\]','（可数或不可数）',value,flags=re.I)
+    value=re.sub(r'\[\s*C\s*\]','（可数）',value)
+    value=re.sub(r'\[\s*U\s*\]','（不可数）',value)
+    return value
+
+@lru_cache(maxsize=1)
+def reviewed_groups():
+    return json.loads(Path(__file__).with_name('sense_groups.json').read_text(encoding='utf-8'))
+
+def normalize_definition(value: str, word: str | None = None) -> str:
+    if word:
+        curated=reviewed_groups()
+        if word.casefold() in curated: return curated[word.casefold()]
+    clean=_deduplicate(usage_labels(value))
+    # A semicolon alone is NOT semantic evidence for a new paragraph.
+    # Keep unclassified same-POS glosses together. Explicit curated senses,
+    # POS changes and clear capitalization contexts retain hard breaks.
+    paragraphs=[];last_kind=None;last_context=None
+    for kind,text in blocks(clean):
+        qualifier=re.match(r'^[（(]([^）)]+)[）)]',text)
+        context=qualifier[1] if qualifier and qualifier[1] not in ('可数','不可数','可数或不可数') else ''
+        if paragraphs and kind==last_kind and context==last_context:
+            paragraphs[-1]+='，'+text
+        else:
+            prefix=('./'.join(kind.split('/'))+'. ') if kind and kind!=last_kind else ''
+            paragraphs.append(prefix+text)
+        last_kind=kind;last_context=context
+    return '\n'.join(paragraphs)
 def escape_tsv(value: str) -> str:
     return value.replace('\\','\\\\').replace('\n','\\n')
 def unescape_tsv(value: str) -> str:

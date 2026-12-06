@@ -1,25 +1,45 @@
-# 升级到 WordDS 2.1
+# 从2.1升级至2.2
 
-1. 解压更新包，进入 WordDS-v21 文件夹。
-2. 在原 GitHub 仓库点击 Add file → Upload files。
-3. 将文件夹**里面的全部文件和文件夹**拖入上传区域并提交，覆盖同路径文件。不要只上传main.c，不要多套一层WordDS-v21目录。
-4. 原有 `.github` 保留，本包不要求修改workflow。
-5. 打开 Actions → Build WordDS → Run workflow，分支选main，创建一次新的运行。不要仅重跑旧记录，因为旧记录仍使用它当时的提交。
-6. 全部成功后，从这次新运行下载 WordDS-R4，解压得到新的wordds.nds。
-7. 为便于区别可把新程序重命名为wordds-v21.nds，用File → Open ROM手动打开。首次应显示 **WORDDS 2.1**。
+这个包是源码更新包，尚不是可打开的 `.nds`。完整英式音标和语音会由GitHub构建流程生成。
 
-保留原来的虚拟SD镜像、同步目录与wordds存档文件夹；不需要清空存档。先不要加载旧版本的模拟器即时存档。
+## 1. 覆盖源码
 
-## 验证本次更新
+解压后打开 WordDS-v22 文件夹，把里面的 source、include、tools、tests、wordds、licenses、Makefile、README.md 等上传到原仓库根目录，覆盖同名文件。不要把外层 WordDS-v22 文件夹整个上传为仓库中的子文件夹。
 
-- 启动页/主页出现“Y 离线英汉词典”。
-- 输入convention，按A打开后，释义显示三组，重复的“习俗、惯例、公约、会议”不再反复出现。
-- 输入CONV与conv得到相同前缀范围；实际软键盘默认小写。
-- 查词返回主页后，原词库选择、学习次数和错词本应保持。
-- 旧版已有错词记录应仍在。练习一词、保存并重新打开程序，验证持久化。
+## 2. 必须更新Actions流程
 
-这次词库已包含在更新包，Actions中的词库步骤会优先使用经过校验的本地文件。查询范围为当前四/六级词库，不另需额外词典文件。
+仓库里打开 `.github/workflows/build.yml`，点编辑，用本包 **workflow/build.yml** 的全部内容替换，然后提交。这两个路径不同：workflow 文件夹只是方便在Windows中找到新流程，真正生效的是 `.github/workflows/build.yml`。
 
-## melonDS 存储设置
+也可将本包 .github 文件夹完整上传；Windows隐藏文件未被选中时，请采用上面的编辑替换方式。
 
-仍使用原来的可写DLDI虚拟SD配置。同步目录使用专用文件夹，不要选整个桌面；SD镜像放在同步文件夹外。若程序可以查词但提示没有存储，检查Config → Emu settings → DLDI中的启用、只读与同步目录设置，并重新打开ROM。
+新流程会安装 eSpeak NG，生成 en-gb 英式语音、对应音标、补齐音标字形，并运行检查。旧流程不具备这些步骤，不能继续沿用。
+
+## 3. 下载这次新构建的成品
+
+Actions → Build WordDS → Run workflow → main。源码和流程都提交后新开一次运行；不要对旧提交点击 Re-run jobs。
+
+等待 prepare 和 build 两个任务都显示绿色，进入这次运行最下面的 Artifacts，下载 **WordDS-R4-v2.2-UK**，不要下载中间文件 prepared-cet6。
+
+如果看到红叉，展开失败步骤查看第一条实际错误，不要继续使用旧的下载文件。
+
+## 4. 模拟器
+
+先关闭melonDS，以免它退出时覆盖文件夹同步的内容。
+
+1. 将新成品的 wordds.nds 解压到一个新文件夹，避免误开旧文件。
+2. 将成品 wordds 文件夹里的文件合并复制到你当前用于“Sync SD to folder”的目录下的 wordds 子文件夹中。
+3. 保留该目录里现有的 cet4-0.dat、cet4-1.dat、cet6-0.dat、cet6-1.dat 等存档文件。
+4. DLDI保持启用、虚拟卡可写，重新启动melonDS，明确打开新解压的 wordds.nds。
+5. 启动页确认标题为 WORDDS 2.2。进入任意单词，下面应有音标，按 SELECT 测试发音。
+
+如果提示“请复制配套的英式语音包”，检查同步目录下是否为 wordds/voice-uk.pak，不要多套一层 WordDS-v22 或 release 文件夹。如果提示“语音包版本不匹配”，从同一次构建同时取出程序和语音包。
+
+只将语音包放到Windows中 `.nds` 旁边，不会自动让DS程序读到它；它必须进入DLDI虚拟卡对应的目录。
+
+## 5. R4实机
+
+退出程序、关闭主机后，用读卡器把新 wordds.nds 复制到TF卡任意常用启动目录，把成品 wordds 文件夹合并复制到TF卡根目录。保留原来的 `.dat` 学习记录。
+
+TF卡根目录需要有 wordds 文件夹，其内应有 voice-uk.pak。程序和语音包取自同一次Actions构建。进入R4菜单选择新的 wordds.nds，确认显示2.2后测试音标和 SELECT 发音。
+
+当前语音为离线英式机器合成音；音标按合成器读法生成。读音质量、多音词读法仍可根据实际使用反馈改进。

@@ -45,13 +45,13 @@ def merge(*groups):
             key=word.casefold()
             if key not in records: records[key]=[word,[]]
             if meaning not in records[key][1]: records[key][1].append(meaning)
-    return [(word,normalize_definition('；'.join(parts))) for word,parts in records.values()]
+    return [(word,normalize_definition('；'.join(parts),word)) for word,parts in records.values()]
 
 def use_cached_decks():
     path=ROOT/'wordds/deck-manifest.json'
     if not path.exists(): return False
     manifest=json.loads(path.read_text(encoding='utf-8'))
-    if manifest.get('format')!=21: return False
+    if manifest.get('format')!=22: return False
     decks={}
     for level in (4,6):
         file=ROOT/f'wordds/cet{level}.tsv'
@@ -60,10 +60,10 @@ def use_cached_decks():
             raise ValueError(f'CET{level}词表校验值变化，请核对修改并更新清单')
         decks[level]=read_tsv(file)
         if len(decks[level])!=expected['count']: raise ValueError('缓存词库数量不符')
-        if any(normalize_definition(m)!=m for _,m in decks[level]): raise ValueError('缓存释义尚未去重')
+        if any(normalize_definition(m,w)!=m for w,m in decks[level]): raise ValueError('缓存释义尚未去重')
     if not (ROOT/'licenses/CET6-BSD-3-Clause.txt').exists(): raise ValueError('缺少词库许可证')
     write_builtin(decks,ROOT/'source/demo_data.c',True)
-    (ROOT/'wordds/words.tsv').write_text('# WordDS 2.1: vocabulary and dictionary are embedded in wordds.nds.\n',encoding='utf-8')
+    (ROOT/'wordds/words.tsv').write_text('# WordDS 2.2: vocabulary and dictionary are embedded in wordds.nds.\n',encoding='utf-8')
     print('Using verified, bundled full word lists. Network download is not required.')
     print(json.dumps(manifest,ensure_ascii=False,indent=2))
     return True
@@ -94,7 +94,7 @@ def main():
             entries.sort(key=lambda x:x[0].casefold())
             if not args.alphabetical: random.Random(20261206+level).shuffle(entries)
             temp=ROOT/f'wordds/cet{level}.tmp'; staged[level]=temp
-            temp.write_text('# WORDDS_FULL_V21; community sources; BSD-3-Clause\n'+
+            temp.write_text('# WORDDS_FULL_V22; community sources; BSD-3-Clause\n'+
                             '\n'.join(w+'\t'+escape_tsv(m) for w,m in entries)+'\n',encoding='utf-8')
             read_tsv(temp)
         # Also verifies the total on-device RAM budget before committing.
@@ -102,7 +102,7 @@ def main():
         for level,temp in staged.items(): temp.replace(ROOT/f'wordds/cet{level}.tsv')
         folder=ROOT/'licenses'; folder.mkdir(exist_ok=True)
         (folder/'CET6-BSD-3-Clause.txt').write_text(license_text,encoding='utf-8')
-        manifest={'format':21,'source':BASE,'counts':{str(k):len(v) for k,v in decks.items()},'sources':receipts,
+        manifest={'format':22,'source':BASE,'counts':{str(k):len(v) for k,v in decks.items()},'sources':receipts,
                   'decks':{str(k):{'count':len(v),'tsv_sha256':tsv_digest(ROOT/f'wordds/cet{k}.tsv')} for k,v in decks.items()},
                   'note':'All source entries imported and case-insensitively deduplicated; CET6 includes CET4 foundation.'}
         (ROOT/'wordds/deck-manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding='utf-8')
