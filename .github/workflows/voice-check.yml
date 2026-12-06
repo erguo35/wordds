@@ -1,0 +1,151 @@
+name: WordDS Voice Check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  samples:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned speech tools
+        run: python -m pip install piper-tts==1.3.0 onnxruntime==1.22.1 numpy==1.26.4
+      - name: Generate UK listening comparisons
+        run: |
+          python - <<'PY'
+          """Generate listening comparisons only; never changes the app or its voice cache."""
+          from pathlib import Path
+          import hashlib
+          import importlib.metadata
+          import json
+          import time
+          import urllib.request
+          import wave
+          
+          from piper import PiperVoice, SynthesisConfig
+          
+          WORDS = ('baby', 'bad', 'bed', 'bag', 'back', 'cat', 'dog', 'apple',
+                   'congratulate', 'convention')
+          REVISION = 'c944985a323d1c7f9a02ee652f2fa43cd9bae205'
+          BASE = f'https://huggingface.co/rhasspy/piper-voices/resolve/{REVISION}/en/en_GB/cori/high/'
+          FILES = {
+              'en_GB-cori-high.onnx': (114219352, '3474a80133d9a03e6870d2ac42c18806'),
+              'en_GB-cori-high.onnx.json': (4963, '0f7d42e77a99193006aa34a34442f5e0'),
+              'MODEL_CARD': (468, '12db31ecedf1d6458a215d3012339a20'),
+          }
+          RATE = 22050
+          ORIGINAL = dict(length_scale=1.08, noise_scale=0.5, noise_w_scale=0.6,
+                          normalize_audio=True, volume=0.9)
+          PROFILES = (
+              ('A-original', '原生成方式：单独输入单词', lambda w: w, ORIGINAL),
+              ('B-full-stop', '单词后加句号', lambda w: w + '.', ORIGINAL),
+              ('C-stable-duration', '加句号并关闭时长与采样噪声', lambda w: w + '.',
+               dict(length_scale=1.0, noise_scale=0.0, noise_w_scale=0.0,
+                    normalize_audio=True, volume=0.9)),
+              ('D-sentence-context', '句子上下文对照（会读出 The word is，不能直接用于程序）',
+               lambda w: 'The word is ' + w + '.', ORIGINAL),
+          )
+          
+          
+          def download_models(directory):
+              directory.mkdir(parents=True, exist_ok=True)
+              for name, (size, expected_md5) in FILES.items():
+                  path = directory / name
+                  for attempt in range(3):
+                      try:
+                          req = urllib.request.Request(BASE + name + '?download=true',
+                              headers={'User-Agent': 'WordDS-voice-diagnosis/1'})
+                          with urllib.request.urlopen(req, timeout=60) as src, path.open('wb') as dst:
+                              while chunk := src.read(1024 * 1024):
+                                  dst.write(chunk)
+                          actual_md5 = hashlib.md5(path.read_bytes(), usedforsecurity=False).hexdigest()
+                          if path.stat().st_size != size or actual_md5 != expected_md5:
+                              raise ValueError('Model size/checksum mismatch: ' + name)
+                          break
+                      except (OSError, ValueError) as exc:
+                          print(f'Download attempt {attempt + 1}/3: {name}: {exc}', flush=True)
+                          if attempt == 2:
+                              raise
+                          time.sleep(2)
+              return directory / 'en_GB-cori-high.onnx'
+          
+          
+          def make_comparisons(voice, output):
+              output.mkdir(parents=True, exist_ok=True)
+              report = {'model_revision': REVISION, 'rate': RATE, 'words': WORDS, 'profiles': []}
+              for name, label, text_for_word, settings in PROFILES:
+                  samples_dir = output / name
+                  samples_dir.mkdir(exist_ok=True)
+                  config = SynthesisConfig(**settings)
+                  rows = []
+                  with wave.open(str(output / (name + '.wav')), 'wb') as combined:
+                      combined.setnchannels(1)
+                      combined.setsampwidth(2)
+                      combined.setframerate(RATE)
+                      for index, word in enumerate(WORDS, 1):
+                          text = text_for_word(word)
+                          path = samples_dir / f'{index:02d}-{word}.wav'
+                          with wave.open(str(path), 'wb') as destination:
+                              voice.synthesize_wav(text, destination, syn_config=config)
+                          with wave.open(str(path), 'rb') as sample:
+                              if (sample.getnchannels(), sample.getsampwidth(), sample.getframerate()) != (1, 2, RATE):
+                                  raise ValueError('Unexpected sample format: ' + str(path))
+                              frames = sample.getnframes()
+                              if frames == 0:
+                                  raise ValueError('Empty sample: ' + str(path))
+                              combined.writeframes(sample.readframes(frames))
+                              combined.writeframes(bytes(RATE * 2))
+                          row = dict(word=word, input=text, seconds=round(frames / RATE, 3),
+                                     phonemes=voice.phonemize(text),
+                                     wav_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+                          rows.append(row)
+                          print(name, word, row['seconds'], 'seconds', flush=True)
+                  report['profiles'].append(dict(name=name, label=label, settings=settings, samples=rows))
+              (output / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+              (output / '先读这里.txt').write_text(
+                  'WordDS 英式发音对照试音；不是修复完成的正式版本。\n\n'
+                  '先播放根目录中的 B-full-stop.wav、C-stable-duration.wav。\n'
+                  '每个文件内的顺序都是：' + ' → '.join(WORDS) + '。每个词之间间隔一秒。\n\n'
+                  'A-original.wav：重新按旧方式生成的基准；合成存在随机性，不保证与旧文件逐字节相同。\n'
+                  'B-full-stop.wav：在单词后加句号。\n'
+                  'C-stable-duration.wav：加句号，并将两种噪声参数设为零。\n'
+                  'D-sentence-context.wav：会读出 The word is ...；只用于检查上下文是否改善识别，不能直接替换单词音频。\n\n'
+                  '每个子文件夹还有单独的单词音频。请反馈 B、C 是否把 baby、bad、bed 等词读清楚；'
+                  '若均不正确，再比较 D 中目标单词是否清楚。不能仅凭时长或校验通过判定发音正确。\n'
+                  '这些比较只在构建电脑上生成，不会改动软件、存档、正式语音缓存或背词进度。\n'
+                  '即使试音成功，也需要应用生成改动、使旧缓存失效，再重新打包完整内置语音。\n', encoding='utf-8')
+              return report
+          
+          
+          def main():
+              if importlib.metadata.version('piper-tts') != '1.3.0':
+                  raise RuntimeError('Expected piper-tts 1.3.0')
+              output = Path('voice-check-results')
+              output.mkdir(exist_ok=True)
+              model = download_models(Path('.voice-check-models'))
+              config = json.loads(model.with_suffix('.onnx.json').read_text(encoding='utf-8'))
+              if config['audio']['sample_rate'] != RATE or config['language']['code'] != 'en_GB':
+                  raise ValueError('Expected the pinned 22050Hz UK model')
+              voice = PiperVoice.load(str(model))
+              make_comparisons(voice, output)
+              (output / 'Cori-MODEL_CARD.txt').write_bytes(model.parent.joinpath('MODEL_CARD').read_bytes())
+              (output / 'SOURCE.txt').write_text(
+                  'Synthetic UK speech generated for WordDS listening comparisons.\n'
+                  'Piper 1.3.0: https://github.com/OHF-Voice/piper1-gpl (GPL-3.0-or-later)\n'
+                  'Voice: en_GB-cori-high\nPinned source: ' + BASE + '\n', encoding='utf-8')
+          
+          
+          if __name__ == '__main__':
+              main()
+          PY
+      - name: Downloadable listening samples
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: WordDS-UK-voice-check
+          path: voice-check-results/
+          retention-days: 7
+          if-no-files-found: warn
