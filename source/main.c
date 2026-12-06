@@ -214,7 +214,7 @@ static void status_line(void) {
 static void draw(void) {
     char buf[128];
     rect(top,0,0,256,192,BG); rect(bottom,0,0,256,192,BG);
-    text(top,14,8,"WORDDS 2.3.1",FG,1);
+    text(top,14,8,"WORDDS 2.4",FG,1);
     if (screen==DICT_SEARCH||screen==DICT_DETAIL) { draw_dictionary();return; }
     if (screen==STORAGE) {
         center(top,48,"模拟器保存设置",FG);

@@ -1,4 +1,4 @@
-"""Build offline British speech and matching IPA with eSpeak NG (build host only)."""
+"""Build offline British neural speech and matching IPA with Piper."""
 from __future__ import annotations
 import argparse
 import hashlib
@@ -12,12 +12,14 @@ import subprocess
 import tempfile
 import unicodedata
 import wave
+import time
 import numpy as np
 from prepare import ROOT, read_tsv
+from neural_voice import PiperEngine
 
-RATE = 11025
-MAX_SAMPLE = 131072
-MAGIC = b'WDSVUK1\0'
+RATE = 22050
+MAX_SAMPLE = 262144
+MAGIC = b'WDSVUK2\0'
 
 def ascii_key(word):
     return bytes(c+32 if 65 <= c <= 90 else c for c in word.encode('utf-8')).decode('utf-8')
@@ -30,10 +32,10 @@ def clean_ipa(value):
         raise ValueError('Missing or invalid eSpeak IPA output')
     return '/' + value.strip('/') + '/'
 
-def pcm8_from_wav(path):
+def pcm16_from_wav(path):
     with wave.open(str(path),'rb') as wav:
         if wav.getsampwidth()!=2 or wav.getcomptype()!='NONE':
-            raise ValueError('Expected uncompressed PCM16 WAV from eSpeak NG')
+            raise ValueError('Expected uncompressed PCM16 WAV from Piper')
         channels, rate = wav.getnchannels(), wav.getframerate()
         data=np.frombuffer(wav.readframes(wav.getnframes()),dtype='<i2').astype(np.float64)
     if not len(data) or channels<1 or rate<8000: raise ValueError('Empty/invalid WAV')
@@ -44,10 +46,10 @@ def pcm8_from_wav(path):
         data=np.interp(np.arange(size)*rate/RATE,np.arange(len(data)),data)
     audible=np.flatnonzero(np.abs(data)>96)
     if not len(audible): raise ValueError('Silent speech sample')
-    pad=round(RATE*.025)
+    pad=round(RATE*.035)
     data=data[max(0,audible[0]-pad):min(len(data),audible[-1]+pad+1)]
     data=np.concatenate((np.zeros(pad),data,np.zeros(pad)))
-    pcm=np.clip(np.rint(data/256),-128,127).astype('i1').tobytes()
+    pcm=np.clip(np.rint(data),-32768,32767).astype('<i2').tobytes()
     pcm+=b'\0'*((-len(pcm))%4)
     if len(pcm)>MAX_SAMPLE: raise ValueError('Speech sample exceeds DS buffer; refusing to truncate')
     return pcm
@@ -84,7 +86,8 @@ def patch_ipa_font(path, ipas, font_path):
 
 def validate_pack(pack, media, expected_words=None):
     entries=media['entries'];size=pack.stat().st_size
-    if media['voice']!='en-gb' or media['rate']!=RATE: raise ValueError('Wrong voice/rate')
+    if media.get('format')!=2 or media.get('sample_width')!=2 or media['voice']!='en-gb' or media['rate']!=RATE:
+        raise ValueError('Wrong voice/rate/sample format')
     if expected_words is not None and set(entries)!=set(expected_words): raise ValueError('Incomplete media vocabulary')
     signature=bytes.fromhex(media['signature'])
     if len(signature)!=16: raise ValueError('Invalid media signature')
@@ -103,50 +106,76 @@ def validate_pack(pack, media, expected_words=None):
             expected+=length
     if expected!=size or digest.digest()[:16]!=signature: raise ValueError('Pack checksum mismatch')
 
+def cached_sample(directory,key,word):
+    name=hashlib.sha256(key.encode('utf-8')).hexdigest()
+    pcm_path=directory/(name+'.pcm');info_path=directory/(name+'.json')
+    try:
+        info=json.loads(info_path.read_text(encoding='utf-8'));pcm=pcm_path.read_bytes()
+        if info['word']!=word or len(pcm)%4 or not 0<len(pcm)<=MAX_SAMPLE or hashlib.sha256(pcm).hexdigest()!=info['sha256']:
+            return None
+        return info['ipa'],pcm
+    except (OSError,ValueError,KeyError):return None
+
+def save_cached(directory,key,word,ipa,pcm):
+    name=hashlib.sha256(key.encode('utf-8')).hexdigest()
+    (directory/(name+'.pcm')).write_bytes(pcm)
+    (directory/(name+'.json')).write_text(json.dumps({'word':word,'ipa':ipa,'sha256':hashlib.sha256(pcm).hexdigest()},ensure_ascii=False),encoding='utf-8')
+
+def write_preview(samples):
+    words=[w for w in ('congratulate','congratulation','congress','convention') if w in samples]
+    with wave.open(str(ROOT/'wordds/speech-preview.wav'),'wb') as output:
+        output.setnchannels(1);output.setsampwidth(2);output.setframerate(RATE)
+        for word in words:
+            output.writeframes(samples[word]);output.writeframes(bytes(round(RATE*.45)*2))
+    (ROOT/'wordds/speech-preview-words.txt').write_text('Piper UK neural voice; 22050Hz PCM16\n'+' -> '.join(words)+'\n',encoding='utf-8')
+
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('--espeak',default='espeak-ng')
     parser.add_argument('--font',type=Path,default=Path('/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf'))
     parser.add_argument('--check',action='store_true')
     args=parser.parse_args()
     words={}
     for level in (6,4):
-        for word,_ in read_tsv(ROOT/f'wordds/cet{level}.tsv'): words.setdefault(ascii_key(word),word)
+        for word,_ in read_tsv(ROOT/f'wordds/cet{level}.tsv'):words.setdefault(ascii_key(word),word)
     pack=ROOT/'wordds/voice-uk.pak';metadata=ROOT/'wordds/media-uk.json'
     if args.check:
         validate_pack(pack,json.loads(metadata.read_text(encoding='utf-8')),words)
-        print(f'Validated UK media: {len(words)} words, {pack.stat().st_size:,} bytes');return
-    if not shutil.which(args.espeak): raise SystemExit('Install espeak-ng, python3-numpy, python3-pil, fonts-noto-core first')
-    if not args.font.exists(): raise SystemExit(f'Missing IPA font: {args.font}')
-    entries={};digest=hashlib.sha256();temporary_pack=pack.with_suffix('.building')
-    version=subprocess.run([args.espeak,'--version'],check=True,capture_output=True,text=True).stdout.strip()
-    with tempfile.TemporaryDirectory(prefix='wordds-uk-') as directory, temporary_pack.open('wb') as output:
+        print(f'Validated neural UK media: {len(words)} words, {pack.stat().st_size:,} bytes');return
+    if not args.font.exists():raise SystemExit(f'Missing IPA font: {args.font}')
+    engine=PiperEngine(ROOT);cache=ROOT/'.voice-cache'/engine.cache_key;cache.mkdir(parents=True,exist_ok=True)
+    entries={};digest=hashlib.sha256();temporary_pack=pack.with_suffix('.building');samples={};hits=0;started=time.monotonic()
+    with tempfile.TemporaryDirectory(prefix='wordds-neural-') as directory,temporary_pack.open('wb') as output:
         output.write(bytes(32));wav=Path(directory)/'word.wav'
         for number,key in enumerate(sorted(words),1):
-            # Lowercase only the dictionary key; preserve source capitalization for acronyms.
-            result=subprocess.run([args.espeak,'-v','en-gb','-s','145','-z','--ipa','-w',str(wav),'--',words[key]],
-                                  check=True,capture_output=True,encoding='utf-8',timeout=20)
-            ipa=clean_ipa(result.stdout);pcm=pcm8_from_wav(wav)
+            cached=cached_sample(cache,key,words[key])
+            if cached is None:
+                ipa=clean_ipa(engine.synthesize(words[key],wav));pcm=pcm16_from_wav(wav)
+                save_cached(cache,key,words[key],ipa,pcm)
+            else:ipa,pcm=cached;hits+=1
             entries[key]={'ipa':ipa,'offset':output.tell(),'size':len(pcm)}
             output.write(pcm);digest.update(key.encode('utf-8')+b'\0'+ipa.encode('utf-8')+b'\0'+pcm)
-            if number%250==0 or number==len(words): print(f'UK speech: {number}/{len(words)}',flush=True)
+            if key in ('congratulate','congratulation','congress','convention'):samples[key]=pcm
+            if number%100==0 or number==len(words):
+                print(f'Neural UK speech: {number}/{len(words)}; cached={hits}; elapsed={time.monotonic()-started:.0f}s',flush=True)
+        if output.tell()>480*1024*1024:raise ValueError('Speech pack exceeds NDS cartridge size budget')
         signature=digest.digest()[:16]
         output.seek(0);output.write(struct.pack('<8sII16s',MAGIC,RATE,len(entries),signature))
-    media={'format':1,'voice':'en-gb','rate':RATE,'engine':version,'synthetic':True,
-           'signature':signature.hex(),'entries':entries}
+    media={'format':2,'voice':'en-gb','rate':RATE,'sample_width':2,'engine':engine.description,'synthetic':True,
+           'speaker_model':'en_GB-cori-high','signature':signature.hex(),'entries':entries}
     validate_pack(temporary_pack,media,words)
     codes=patch_ipa_font(ROOT/'source/font_data.c',[item['ipa'] for item in entries.values()],args.font)
     temporary_pack.replace(pack)
     metadata.write_text(json.dumps(media,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
-    for package in ('espeak-ng','fonts-noto-core'):
-        copyright_path=Path('/usr/share/doc')/package/'copyright'
-        if copyright_path.exists(): shutil.copyfile(copyright_path,ROOT/f'licenses/{package}-build-copyright.txt')
+    write_preview(samples);engine.copy_notices(ROOT/'licenses')
+    copyright_path=Path('/usr/share/doc/fonts-noto-core/copyright')
+    if copyright_path.exists():shutil.copyfile(copyright_path,ROOT/'licenses/fonts-noto-core-build-copyright.txt')
     (ROOT/'licenses/UK-MEDIA-NOTICE.txt').write_text(
-        'WordDS offline UK media\nGenerated with eSpeak NG en-gb; synthetic speech, not human recordings.\n'
-        'IPA describes the generated speech, and has not been individually dictionary-verified.\n'
-        'Heteronyms use the synthesizer default reading. eSpeak NG is a build dependency only;\n'
-        'its engine and voice database are not linked or copied into WordDS.\n'
-        'IPA bitmaps use Noto Sans (SIL Open Font License); see fonts-noto-core-build-copyright.txt.\n',encoding='utf-8')
-    print(f'Complete: {len(entries)} words, {pack.stat().st_size:,} audio bytes; {len(codes)} IPA glyphs')
+        'WordDS offline neural UK media\nGenerated using Piper 1.3.0 and en_GB-cori-high; synthetic UK female speech.\n'
+        'Piper and its model run only on the build host; the DS app contains PCM audio, not the engine/model.\n'
+        'IPA is supplied by the model phonemizer; heteronyms use its default reading and are not individually verified.\n'
+        'Voice source and pinned model metadata: Piper-voice-source.json and Piper-Cori-MODEL_CARD.txt.\n'
+        'Piper engine: https://github.com/OHF-Voice/piper1-gpl (GPL-3.0-or-later).\n'
+        'IPA bitmaps use Noto Sans (SIL Open Font License).\n',encoding='utf-8')
+    print(f'Complete: {len(entries)} neural words, {pack.stat().st_size:,} PCM16 bytes; {len(codes)} IPA glyphs')
 
-if __name__=='__main__': main()
+if __name__=='__main__':main()

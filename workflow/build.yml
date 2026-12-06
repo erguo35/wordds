@@ -8,24 +8,34 @@ permissions:
 jobs:
   prepare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - name: Install UK speech and IPA tools
+      - name: Install neural UK speech and IPA tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends espeak-ng python3-numpy python3-pil fonts-noto-core
+          sudo apt-get install -y --no-install-recommends python3-venv python3-numpy python3-pil fonts-noto-core
+          /usr/bin/python3 -m venv --system-site-packages .venv
+          .venv/bin/python -m pip install -r tools/requirements-voice.txt
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .voice-models/
+            .voice-cache/
+          key: wordds-piper-v1-${{ runner.os }}-${{ hashFiles('tools/model-spec.json', 'tools/neural_voice.py', 'tools/build_media.py') }}-${{ hashFiles('wordds/cet4.tsv', 'wordds/cet6.tsv') }}
+          restore-keys: |
+            wordds-piper-v1-${{ runner.os }}-${{ hashFiles('tools/model-spec.json', 'tools/neural_voice.py', 'tools/build_media.py') }}-
       - name: Validate complete vocabulary
-        run: python3 tools/fetch_cet6.py
-      - name: Generate British speech and matching IPA
-        run: python3 tools/build_media.py
+        run: .venv/bin/python tools/fetch_cet6.py
+      - name: Generate natural British speech and matching IPA
+        run: .venv/bin/python tools/build_media.py
       - name: Embed vocabulary and phonetics
         run: |
-          python3 tools/prepare.py --require-full --require-media
-          python3 tools/build_media.py --check
-          python3 tools/stage_nitro.py
+          .venv/bin/python tools/prepare.py --require-full --require-media
+          .venv/bin/python tools/build_media.py --check
+          .venv/bin/python tools/stage_nitro.py
       - name: Test definitions and media
-        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+        run: .venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v
       - name: Test scheduler and save recovery
         run: |
           gcc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Iinclude tests/test_model.c source/demo_data.c -o /tmp/wordds-test
@@ -60,7 +70,8 @@ jobs:
           cp wordds.nds release/
           cp -r licenses release/
           cp README.md release/
+          cp wordds/speech-preview.wav wordds/speech-preview-words.txt release/
       - uses: actions/upload-artifact@v4
         with:
-          name: WordDS-R4-v2.3-built-in
+          name: WordDS-R4-v2.4-natural-UK
           path: release/

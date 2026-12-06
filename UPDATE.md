@@ -1,14 +1,15 @@
-# WordDS 2.3.1 更新说明
+# WordDS 2.4 更新
 
-基于2.3内置语音版：恢复原词表的vi./vt.词性区分，并在词库选择页及学习主页的上屏右下角增加小字“制作者：牛顿不会相对论”。
+本次更换为Piper英式神经网络女声，并升级22050Hz/16位音频。此文件夹为源码更新包，尚不是可运行成品。
 
-1. 解压后打开 WordDS-v231 文件夹，将其中内容上传覆盖到原仓库根目录。不要把外层文件夹整体上传成仓库中的子目录。
-2. 如果已经换成2.3的内置语音工作流，这次可以直接沿用。提交后进入最新自动构建，或从 Actions -> Build WordDS -> Run workflow -> main 新启动。
-3. 如果仍在用2.2或更早流程，用本包 workflow/build.yml 内容替换 .github/workflows/build.yml，再运行。
-4. 下载最终产物 WordDS-R4-v2.3-built-in，解压后打开新的wordds.nds，确认标题为 WORDDS 2.3.1。
+1. 解压后进入WordDS-v24文件夹，将内部文件上传覆盖到原仓库根目录，不要把外层文件夹整体上传为子目录。
+2. 必须用本包workflow/build.yml的全部内容替换仓库.github/workflows/build.yml。旧流程没有Piper依赖，无法构建此版本。
+3. 提交后进入最新自动运行，或Actions -> Build WordDS -> Run workflow -> main。不要对包含旧源码的提交点Re-run。
+4. 新流程首先显示Install neural UK speech and IPA tools；随后Generate natural British speech and matching IPA。首轮较慢，每100词会报告进度，缓存会帮助后续运行。
+5. 两个任务都成功后下载最终WordDS-R4-v2.4-natural-UK。
+6. 可先用电脑播放speech-preview.wav，依次试听congratulate、congratulation、congress、convention。它不是程序运行必需文件。
+7. 将新wordds.nds复制到TF卡或用模拟器打开，确认标题WORDDS 2.4。原来的wordds文件夹和.dat进度请保留。
 
-程序仍将语音封装在NDS内。保留原来的wordds文件夹和其中的.dat学习记录。字库、词库、词性恢复工具和新署名字形都已放在包内；单独替换main.c不能完成本次更新。
+仍只需一个NDS程序即可读取内置语音，不需要复制外置语音包。词库vi./vt.标注、错词本和右下角署名继续保留。
 
-vi./vt.从合并前的完整词表恢复。源词表只有v.时仍保留v.，不凭空推断。相同解释有v.和vt.时优先具体的vt.；同义项同时有vt.与vi.时标为vt./vi.，避免重复列出中文。
-
-本地42项检查通过，另1项完整语音检查留给Actions执行；C源码及署名字形头文件通过包含NDS类型名的语法检查。实际编译和实机运行仍需Actions和新成品验证。
+文件体积会增大，第一次声源生成可能明显更久。当前环境没有完成真实模型推理和试听，实际音色与实机表现需用本次成品确认；若下载或生成失败，请展开第一条错误日志，流程不会静默退回旧电子音。

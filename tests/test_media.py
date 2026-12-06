@@ -10,28 +10,53 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from build_media import RATE,MAGIC,ascii_key,clean_ipa,pcm8_from_wav,validate_pack,patch_ipa_font
+from build_media import RATE,MAGIC,ascii_key,clean_ipa,pcm16_from_wav,validate_pack,patch_ipa_font
 from prepare import ROOT,read_tsv
 import build_media
 import prepare
 
 class MediaTests(unittest.TestCase):
+    def test_high_frequency_speech_detail_is_retained(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'tone.wav'
+            signal=np.rint(12000*np.sin(2*np.pi*6000*np.arange(RATE//4)/RATE)).astype('<i2')
+            with wave.open(str(path),'wb') as wav:
+                wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(RATE);wav.writeframes(signal.tobytes())
+            result=np.frombuffer(pcm16_from_wav(path),dtype='<i2')
+            spectrum=np.abs(np.fft.rfft(result));frequency=np.fft.rfftfreq(len(result),1/RATE)[spectrum.argmax()]
+            self.assertAlmostEqual(frequency,6000,delta=10)
+            self.assertGreater(result.max(),10000)
+
+    def test_cached_audio_corruption_forces_regeneration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache=Path(directory);pcm=b'\0\x20\0\xe0'
+            build_media.save_cached(cache,'test','Test','/test/',pcm)
+            self.assertEqual(build_media.cached_sample(cache,'test','Test'),('/test/',pcm))
+            self.assertIsNone(build_media.cached_sample(cache,'test','TEST'))
+            next(cache.glob('*.pcm')).write_bytes(bytes(4))
+            self.assertIsNone(build_media.cached_sample(cache,'test','Test'))
+
+    def test_old_low_quality_pack_format_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'old.pak';path.write_bytes(bytes(36))
+            media={'format':1,'sample_width':1,'voice':'en-gb','rate':11025,'entries':{}}
+            with self.assertRaisesRegex(ValueError,'sample format'):validate_pack(path,media)
     def test_ipa_clean_and_missing(self):
         self.assertEqual(clean_ipa(' (en)  kəŋɡɹˈatʃʊlˌeɪʃən\n'),'/kəŋɡɹˈatʃʊlˌeɪʃən/')
         with self.assertRaises(ValueError): clean_ipa('  ')
         self.assertEqual(ascii_key('Congress'),'congress')
 
-    def test_signed_pcm8_resample_and_alignment(self):
+    def test_signed_pcm16_resample_and_alignment(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'test.wav'
             # Alternating positive/negative runs retain both signs after 2:1 resampling.
             data=np.tile(np.array([32767]*10+[-32768]*10,dtype='<i2'),100)
             with wave.open(str(path),'wb') as wav:
                 wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(RATE*2);wav.writeframes(data.tobytes())
-            sample=pcm8_from_wav(path);values=np.frombuffer(sample,dtype='i1')
+            sample=pcm16_from_wav(path);values=np.frombuffer(sample,dtype='<i2')
             self.assertEqual(len(sample)%4,0)
-            self.assertEqual(values.max(),127);self.assertEqual(values.min(),-128)
-            self.assertLess(len(sample),len(data))
+            self.assertEqual(values.max(),32767);self.assertEqual(values.min(),-32768)
+            self.assertLessEqual(abs(len(values)-(len(data)//2+2*round(RATE*.035))),1)
             self.assertTrue(np.all(values[:200]==0))
 
     def test_silence_is_not_published(self):
@@ -39,13 +64,13 @@ class MediaTests(unittest.TestCase):
             path=Path(directory)/'test.wav'
             with wave.open(str(path),'wb') as wav:
                 wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(RATE);wav.writeframes(bytes(1000))
-            with self.assertRaisesRegex(ValueError,'Silent'): pcm8_from_wav(path)
+            with self.assertRaisesRegex(ValueError,'Silent'): pcm16_from_wav(path)
 
     def test_pack_signature_bounds_and_truncation(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'voice.pak';sample=b'\0\x7f\x80\0';ipa='/test/'
             digest=hashlib.sha256(b'test\0'+ipa.encode()+b'\0'+sample).digest()[:16]
-            media={'voice':'en-gb','rate':RATE,'signature':digest.hex(),
+            media={'format':2,'sample_width':2,'voice':'en-gb','rate':RATE,'signature':digest.hex(),
                    'entries':{'test':{'ipa':ipa,'offset':32,'size':4}}}
             content=struct.pack('<8sII16s',MAGIC,RATE,1,digest)+sample
             path.write_bytes(content);validate_pack(path,media,{'test'})
@@ -76,7 +101,7 @@ class MediaTests(unittest.TestCase):
 
     def test_generated_media_when_available(self):
         metadata=ROOT/'wordds/media-uk.json'
-        if not metadata.exists():self.skipTest('Full eSpeak generation runs in GitHub Actions')
+        if not metadata.exists():self.skipTest('Full Piper generation runs in GitHub Actions')
         words={ascii_key(w) for level in (4,6) for w,_ in read_tsv(ROOT/f'wordds/cet{level}.tsv')}
         media=json.loads(metadata.read_text(encoding='utf-8'))
         validate_pack(ROOT/'wordds/voice-uk.pak',media,words)
@@ -90,7 +115,7 @@ class MediaTests(unittest.TestCase):
             self.assertLessEqual(sum(widths[ord(c)] for c in item['ipa'] if not 0x300<=ord(c)<=0x36f),448,word)
 
     def test_generation_to_embedded_index_with_stub_engine(self):
-        # Exercise the entire file/metadata pipeline without claiming to test eSpeak's real pronunciation.
+        # Exercise the entire file/metadata pipeline without claiming to test Piper's real pronunciation.
         paths=[Path('/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf'),Path('C:/Windows/Fonts/arial.ttf')]
         font=next((p for p in paths if p.exists()),None)
         if not font:self.skipTest('No test IPA font installed')
@@ -99,18 +124,21 @@ class MediaTests(unittest.TestCase):
             for sub in ('wordds','source','licenses'):(root/sub).mkdir()
             for level in (4,6):(root/f'wordds/cet{level}.tsv').write_text('test\t测试\n',encoding='utf-8')
             (root/'source/font_data.c').write_text('const Glyph font_glyphs[] = {\n{63,8,{0}},\n};\n',encoding='utf-8')
-            def fake_run(command,**kwargs):
-                if '--version' in command:return SimpleNamespace(stdout='Stub engine for tests')
-                self.assertEqual(command[command.index('-v')+1],'en-gb')
-                path=command[command.index('-w')+1]
-                with wave.open(path,'wb') as wav:
+            calls=[]
+            def fake_synthesize(word,path):
+                calls.append(word)
+                with wave.open(str(path),'wb') as wav:
                     wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(RATE*2)
                     wav.writeframes(np.tile(np.array([10000]*10+[-10000]*10,dtype='<i2'),100).tobytes())
-                return SimpleNamespace(stdout='tˈɛst\n')
-            with patch.object(build_media,'ROOT',root),patch.object(build_media.shutil,'which',return_value='stub'),\
-                 patch.object(build_media.subprocess,'run',side_effect=fake_run),\
+                return 'tˈɛst'
+            engine=SimpleNamespace(cache_key='stub-v2',description='Stub neural engine',synthesize=fake_synthesize,copy_notices=lambda path:None)
+            with patch.object(build_media,'ROOT',root),patch.object(build_media,'PiperEngine',return_value=engine),\
                  patch.object(sys,'argv',['build_media.py','--font',str(font)]):
                 build_media.main()
+                first=(root/'wordds/voice-uk.pak').read_bytes()
+                build_media.main()
+                self.assertEqual(first,(root/'wordds/voice-uk.pak').read_bytes())
+            self.assertEqual(calls,['test']) # The second build reuses verified PCM, not synthesis.
             media=json.loads((root/'wordds/media-uk.json').read_text(encoding='utf-8'))
             validate_pack(root/'wordds/voice-uk.pak',media,{'test'})
             with patch.object(prepare,'ROOT',root):

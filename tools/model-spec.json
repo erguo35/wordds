@@ -1,0 +1,12 @@
+{
+  "voice": "en_GB-cori-high",
+  "revision": "c944985a323d1c7f9a02ee652f2fa43cd9bae205",
+  "base_url": "https://huggingface.co/rhasspy/piper-voices/resolve/c944985a323d1c7f9a02ee652f2fa43cd9bae205/en/en_GB/cori/high/",
+  "files": {
+    "en_GB-cori-high.onnx": {"size": 114219352, "md5": "3474a80133d9a03e6870d2ac42c18806"},
+    "en_GB-cori-high.onnx.json": {"size": 4963, "md5": "0f7d42e77a99193006aa34a34442f5e0"},
+    "MODEL_CARD": {"size": 468, "md5": "12db31ecedf1d6458a215d3012339a20"}
+  },
+  "source": "https://huggingface.co/rhasspy/piper-voices",
+  "model_card": "https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_GB/cori/high/MODEL_CARD"
+}

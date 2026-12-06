@@ -10,7 +10,7 @@ from stage_nitro import stage
 class EmbeddedSpeechTests(unittest.TestCase):
     def fixture(self,root,name=b'voice-uk.pak'):
         pack=root/'voice.pak'
-        payload=struct.pack('<8sII16s',b'WDSVUK1\0',11025,1,bytes(16))+b'\0\x7f\x80\0'
+        payload=struct.pack('<8sII16s',b'WDSVUK2\0',22050,1,bytes(16))+b'\0\x7f\x80\0'
         pack.write_bytes(payload)
         fnt=struct.pack('<IHH',8,0,1)+bytes([len(name)])+name+b'\0'
         content=bytearray(0x200)+payload

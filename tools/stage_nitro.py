@@ -9,7 +9,7 @@ def stage(pack: Path,destination: Path):
         header=source.read(32)
     if len(header)!=32:raise ValueError('Truncated speech header')
     magic,rate,count,_=struct.unpack('<8sII16s',header)
-    if magic!=b'WDSVUK1\0' or rate!=11025 or not count or pack.stat().st_size<=32:
+    if magic!=b'WDSVUK2\0' or rate!=22050 or not count or pack.stat().st_size<=32:
         raise ValueError('Invalid speech pack')
     destination.parent.mkdir(parents=True,exist_ok=True)
     shutil.copyfile(pack,destination)
