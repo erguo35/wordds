@@ -23,6 +23,7 @@ jobs:
         run: |
           python3 tools/prepare.py --require-full --require-media
           python3 tools/build_media.py --check
+          python3 tools/stage_nitro.py
       - name: Test definitions and media
         run: python3 -m unittest discover -s tests -p 'test_*.py' -v
       - name: Test scheduler and save recovery
@@ -35,6 +36,7 @@ jobs:
           path: |
             source/demo_data.c
             source/font_data.c
+            nitro/
             wordds/
             licenses/
   build:
@@ -50,13 +52,15 @@ jobs:
           path: .
       - name: Build Nintendo DS program
         run: make -j2
-      - name: Package program and offline speech
+      - name: Verify speech is inside the NDS file
+        run: python3 tools/check_embedded_media.py wordds.nds nitro/voice-uk.pak
+      - name: Package single-file program
         run: |
           mkdir -p release
           cp wordds.nds release/
-          cp -r wordds licenses release/
+          cp -r licenses release/
           cp README.md release/
       - uses: actions/upload-artifact@v4
         with:
-          name: WordDS-R4-v2.2-UK
+          name: WordDS-R4-v2.3-built-in
           path: release/

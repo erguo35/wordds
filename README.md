@@ -1,6 +1,6 @@
-# WordDS 2.2 · 英式音标与离线发音
+# WordDS 2.3 · 英式音标与离线发音
 
-供 R4 / Nintendo DS 使用的四、六级背词与英汉查词程序。内置四级4544词、六级6663词，合并查词6663条。词表、中文释义、音标和搜索索引内置在程序；语音包单独存放在TF卡或模拟器虚拟SD卡。
+供 R4 / Nintendo DS 使用的四、六级背词与英汉查词程序。内置四级4544词、六级6663词，合并查词6663条。词表、中文释义、音标和搜索索引内置在程序；语音通过NitroFS封装在同一个 wordds.nds 中，按需读取。
 
 升级操作见 UPDATE.md。这次必须同时更新源码和 GitHub Actions 流程。
 
@@ -33,7 +33,7 @@ n. 习俗，惯例
 
 社区词表未提供可靠的语义编号，自动处理不能保证识别所有近义关系；没有明确依据时不强行拆段。其余词条保持原有中文解释，不宣称已逐词人工校订。
 
-## 英式音标与发音
+## 英式音标与内置发音
 
 在背词、错词本单词和词典释义页面，按 SELECT 或点“英式发音”。查看释义之前也可播放。
 
@@ -41,8 +41,9 @@ n. 习俗，惯例
 - 音标来自同一次语音生成，显示在单词下方；字库补充实际用到的音标字符及组合附加符号。
 - 这是机器合成音，不是真人录音。音标为合成器发音的标注，未经逐词权威词典核对；多音词使用合成器默认读法。
 - 运行时不联网，不在DS上运行语音合成器。每次只读取一个词的音频到128 KiB缓冲区。
-- 配套文件为 `/wordds/voice-uk.pak`。需要可读TF卡或配置好的DLDI虚拟卡；只打开 `.nds` 仍可查词、看音标，但不能播放外置语音。
-- 程序会检查语音包版本签名；缺文件、配错版本、读取失败均显示中文提示。
+- 所有语音封装在 `.nds` 内的 `nitro:/voice-uk.pak`。用户不必单独复制语音包；程序每次只读取当前单词的音频。
+- 模拟器可通过ROM读取内置资源；R4启动时需要启动器支持读取自身ROM/NitroFS，具体兼容性仍需实机验证。
+- 程序会检查内置语音签名。构建还会解析最终NDS的文件表，对比语音文件内容，确认完整语音已经封装。
 
 ## 按键
 
@@ -66,7 +67,7 @@ n. 习俗，惯例
 
 ## 构建
 
-将 workflow/build.yml 的内容替换到仓库 `.github/workflows/build.yml`。新流程安装构建工具、生成完整英式语音、音标及字形，通过检查后再用 devkitARM 编译。下载最终产物 **WordDS-R4-v2.2-UK**。
+将 workflow/build.yml 的内容替换到仓库 `.github/workflows/build.yml`。新流程安装构建工具、生成完整英式语音、音标及字形，通过检查后再用 devkitARM 编译。下载最终产物 **WordDS-R4-v2.3-built-in**。
 
 在装有 devkitPro 的环境中手动构建时，先在有 eSpeak NG、NumPy、Pillow、Noto Sans 的主机运行：
 
@@ -75,11 +76,13 @@ python3 tools/fetch_cet6.py
 python3 tools/build_media.py
 python3 tools/prepare.py --require-full --require-media
 python3 tools/build_media.py --check
+python3 tools/stage_nitro.py
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 make -j2
+python3 tools/check_embedded_media.py wordds.nds nitro/voice-uk.pak
 ```
 
-旧流程缺少语音生成步骤会明确失败，避免发出没有音标、没有配套语音的2.2成品。语音生成需要额外时间，具体以Actions日志为准。
+旧流程缺少语音生成步骤会明确失败，避免发出没有音标、没有内置语音的2.3成品。语音生成需要额外时间，具体以Actions日志为准。
 
 ## 进度和许可
 
@@ -87,4 +90,6 @@ make -j2
 
 词库来源 KyleBing/english-vocabulary，BSD-3-Clause；“完整”指该社区词表全部条目，不表示官方考试大纲逐项认证。字库使用 Noto Sans SC / Noto Sans（OFL）与 Aileron（CC0）。许可文件放在 licenses/。eSpeak NG只在构建主机运行，未将其引擎或语音数据库链接进程序。
 
-本地检查包含全部11207条分级记录的整理稳定性、去重与分段案例、6663条查词索引、PCM符号及重采样、音频包签名/边界/截断检查和音标字形补充。完整语音生成、C测试和NDS编译由新版Actions执行；此源码包尚未经过2.2模拟器或实机测试。
+本地检查包含全部11207条分级记录的整理稳定性、去重与分段案例、6663条查词索引、PCM符号及重采样、音频包签名/边界/截断检查和音标字形补充。完整语音生成、C测试和NDS编译由新版Actions执行；此源码包尚未经过2.3模拟器或实机测试。新增检查覆盖NDS内嵌文件表、内容一致性、缺文件和截断等错误。
+
+2.3最终成品只需复制 wordds.nds；licenses和README用于说明。保留原有 wordds 文件夹及其中的.dat存档。程序保存进度仍需可写存储，NitroFS里的只读资源不能存储用户进度。
